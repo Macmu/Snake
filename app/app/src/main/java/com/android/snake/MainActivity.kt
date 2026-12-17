@@ -86,6 +86,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
@@ -347,16 +348,14 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Root() {
         val dark = CouiTheme.isDark
-        val scheme = CouiTheme.colorScheme
-        val background = if (dark) Color(0xFF101114) else scheme.background
-        val ink = if (dark) Color(0xFFF2F3F5) else scheme.onSurface
-        val dim = if (dark) Color(0xFF8B9098) else scheme.onSurfaceVariant
-        val accent = if (dark) Color(0xFF7FB4FF) else scheme.accent
-        val line = if (dark) Color(0xFF23262B) else ink.copy(alpha = 0.08f)
-        val surface = if (dark) Color(0xFF1B1D22) else Color(0xFFF2F3F6)
-        // 控制台比底色只亮一档：亮色原本就是这样，暗色原来抬得太高成了灰块，
-        // 这里把差值压到和亮色相当（#101114 → #121318，与亮色同为 +2~4 级）。
-        val panel = if (dark) Color(0xFF121318) else Color(0xFFF2F3F6)
+        // 柔和暖色系：去掉冷蓝与纯黑，改用暖石墨 / 米白，降低强对比带来的紧绷感。
+        val background = if (dark) Color(0xFF1B1A18) else Color(0xFFFAF7F2)
+        val ink = if (dark) Color(0xFFF4EFE8) else Color(0xFF3B3631)
+        val dim = if (dark) Color(0xFFA9A198) else Color(0xFF857D74)
+        val accent = if (dark) Color(0xFFE7A97B) else Color(0xFFB56B43)
+        val line = if (dark) Color(0xFF302C28) else ink.copy(alpha = 0.07f)
+        val surface = if (dark) Color(0xFF25221F) else Color(0xFFFFFCF7)
+        val panel = if (dark) Color(0xFF211F1C) else Color(0xFFF4EFE8)
 
         val palette = Palette(background, surface, panel, ink, dim, accent, line, dark)
 
@@ -371,15 +370,21 @@ class MainActivity : ComponentActivity() {
             if (page != Page.COMMANDS) cmdSheetOpen = false
         }
 
-        Box(Modifier.fillMaxSize().background(palette.background)) {
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(palette.background, palette.background, palette.surface.copy(alpha = 0.35f))
+                )
+            )
+        ) {
             // 页面切换：轻微横向位移 + 淡入，退出的页面只淡出，避免来回抢视线。
             AnimatedContent(
                 targetState = page,
                 transitionSpec = {
                     val dir = if (targetState == Page.HOME) -1 else 1
-                    (fadeIn(tween(220)) + slideInHorizontally(
-                        animationSpec = tween(280, easing = FastOutSlowInEasing)
-                    ) { it / 24 * dir }) togetherWith fadeOut(tween(140))
+                    (fadeIn(tween(260)) + slideInHorizontally(
+                        animationSpec = spring(dampingRatio = 0.9f, stiffness = 220f)
+                    ) { it / 28 * dir }) togetherWith fadeOut(tween(180))
                 },
                 label = "page"
             ) { current ->
@@ -453,13 +458,13 @@ class MainActivity : ComponentActivity() {
                 .statusBarsPadding()
                 .padding(start = 20.dp, end = 20.dp)
         ) {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(18.dp))
             HeaderRow(palette)
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(20.dp))
             DeviceBlock(palette)
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(18.dp))
             ProgressBlock(palette)
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
             OutputBlock(palette, Modifier.weight(1f))
             ActionRow(palette)
         }
@@ -487,7 +492,7 @@ class MainActivity : ComponentActivity() {
                     val authOk = binderReady && authorized
                     StatusDot(
                         if (authOk) "已授权" else "未授权",
-                        if (authOk) Color(0xFF36D167) else Color(0xFFE5484D),
+                        if (authOk) Color(0xFF8FBF9A) else Color(0xFFD98A8A),
                         palette
                     )
                 }
@@ -535,14 +540,14 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { managerPickerOpen = true }
-                    .padding(vertical = 9.dp),
+                    .padding(vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Txt("管理器", 13, palette.dim, modifier = Modifier.width(64.dp))
                 Txt(manager.fullLabel, 13, palette.ink, FontWeight.Medium, modifier = Modifier.weight(1f))
                 Txt("切换", 12, palette.accent)
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line.copy(alpha = 0.65f)))
         }
     }
 
@@ -554,7 +559,7 @@ class MainActivity : ComponentActivity() {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .clickable {
                             selectManager(kind)
                             onDismiss()
@@ -581,7 +586,7 @@ class MainActivity : ComponentActivity() {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 9.dp),
+                    .padding(vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Txt(label, 13, palette.dim, modifier = Modifier.width(64.dp))
@@ -594,7 +599,7 @@ class MainActivity : ComponentActivity() {
                     maxLines = 1
                 )
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line.copy(alpha = 0.65f)))
         }
     }
 
@@ -622,22 +627,22 @@ class MainActivity : ComponentActivity() {
                 )
                 Txt(formatDuration(totalMs ?: elapsedMs), 12, palette.dim, mono = true)
             }
-            Spacer(Modifier.height(9.dp))
+            Spacer(Modifier.height(12.dp))
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(palette.line)
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(palette.line.copy(alpha = 0.55f))
             ) {
                 Box(
                     Modifier
                         .fillMaxWidth(progress.coerceIn(0.001f, 1f))
                         .fillMaxHeight()
-                        .background(if (finishedOk == false) Color(0xFFE5484D) else palette.accent)
+                        .background(if (finishedOk == false) Color(0xFFD98A8A) else palette.accent)
                 )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
             StageList(palette)
         }
     }
@@ -647,7 +652,7 @@ class MainActivity : ComponentActivity() {
         val current = if (totalMs != null) STAGES.size else stageIndex
         // 只露三行，窗口跟随当前环节下移，形成滚动感。
         val windowStart = (current - 1).coerceIn(0, (STAGES.size - 3).coerceAtLeast(0))
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             STAGES.drop(windowStart).take(3).forEach { label ->
                 val index = STAGES.indexOf(label)
                 val state = when {
@@ -695,7 +700,7 @@ class MainActivity : ComponentActivity() {
         Box(
             modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(18.dp))
                 .background(palette.panel)
         ) {
             if (snapshot.isEmpty()) {
@@ -715,7 +720,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 LazyColumn(
                     state = state,
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     items(snapshot) { line ->
@@ -733,8 +738,8 @@ class MainActivity : ComponentActivity() {
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(top = 12.dp, bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(top = 16.dp, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             GhostAction("扩展", Icons.Filled.Extension, palette) { page = Page.EXTRAS }
@@ -743,8 +748,8 @@ class MainActivity : ComponentActivity() {
             Box(
                 modifier = Modifier
                     .weight(1.2f)
-                    .height(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(22.dp))
                     .background(if (busy) palette.accent.copy(alpha = 0.45f) else palette.accent)
                     .pressScale(mainInteraction)
                     .clickable(
@@ -779,7 +784,7 @@ class MainActivity : ComponentActivity() {
         Row(
             modifier = Modifier
                 .height(46.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(palette.ink.copy(alpha = 0.05f))
                 .pressScale(interaction)
                 .clickable(interactionSource = interaction, indication = LocalIndication.current) { onClick() }
@@ -817,13 +822,13 @@ class MainActivity : ComponentActivity() {
                     Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(if (ready) Color(0xFF36D167) else palette.dim)
+                        .background(if (ready) Color(0xFF8FBF9A) else palette.dim)
                 )
                 Spacer(Modifier.width(6.dp))
                 Txt(
                     if (ready) "root" else "shell",
                     11,
-                    if (ready) Color(0xFF36D167) else palette.dim,
+                    if (ready) Color(0xFF8FBF9A) else palette.dim,
                     mono = true
                 )
                 Spacer(Modifier.weight(1f))
@@ -836,7 +841,7 @@ class MainActivity : ComponentActivity() {
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .height(48.dp)
-                    .clip(RoundedCornerShape(13.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(palette.surface)
                     .padding(start = 14.dp, end = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -900,7 +905,7 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier
                             .padding(end = 4.dp)
                             .size(34.dp)
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .background(palette.accent.copy(alpha = 0.13f))
                             .clickable {
                                 val text = cmdInput.trim()
@@ -920,7 +925,7 @@ class MainActivity : ComponentActivity() {
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(palette.accent.copy(alpha = if (cmdRunning) 0.4f else 1f))
                         .clickable(enabled = !cmdRunning) { runCommand() },
                     contentAlignment = Alignment.Center
@@ -934,7 +939,7 @@ class MainActivity : ComponentActivity() {
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(palette.panel)
             ) {
                 if (snapshot.isEmpty()) {
@@ -957,7 +962,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     LazyColumn(
                         state = state,
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         items(snapshot) { line ->
@@ -986,7 +991,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(palette.ink.copy(alpha = 0.055f))
                         .pressScale(entryInteraction)
                         .clickable(interactionSource = entryInteraction, indication = LocalIndication.current) {
@@ -1060,7 +1065,7 @@ class MainActivity : ComponentActivity() {
                         .padding(bottom = 10.dp)
                         .width(34.dp)
                         .height(3.5.dp)
-                        .clip(RoundedCornerShape(2.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(palette.ink.copy(alpha = 0.16f))
                 )
                 Row(
@@ -1072,7 +1077,7 @@ class MainActivity : ComponentActivity() {
                     Txt("常用命令", 15, palette.ink, FontWeight.Bold, modifier = Modifier.weight(1f))
                     Box(
                         Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .clickable {
                                 cmdEditingNew = true
                                 cmdEditing = SavedCmd(0L, "", "", false)
@@ -1124,7 +1129,7 @@ class MainActivity : ComponentActivity() {
             Box(
                 Modifier
                     .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(palette.accent.copy(alpha = 0.13f))
                     .clickable { runSavedCmd(item) },
                 contentAlignment = Alignment.Center
@@ -1174,7 +1179,7 @@ class MainActivity : ComponentActivity() {
                         12.5f,
                         palette.dim,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .clickable {
                                 pinCommand(target.id)
                                 cmdEditing = null
@@ -1184,9 +1189,9 @@ class MainActivity : ComponentActivity() {
                     Txt(
                         "删除",
                         12.5f,
-                        Color(0xFFE5484D),
+                        Color(0xFFD98A8A),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .clickable {
                                 deleteCommand(target.id)
                                 cmdEditing = null
@@ -1217,7 +1222,7 @@ class MainActivity : ComponentActivity() {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(palette.ink.copy(alpha = 0.05f))
                     .padding(12.dp)
             ) {
@@ -1247,7 +1252,7 @@ class MainActivity : ComponentActivity() {
             Modifier
                 .fillMaxWidth()
                 .height(44.dp)
-                .clip(RoundedCornerShape(11.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(palette.ink.copy(alpha = 0.06f))
                 .padding(horizontal = 13.dp),
             contentAlignment = Alignment.CenterStart
@@ -1333,11 +1338,11 @@ class MainActivity : ComponentActivity() {
                     }
                     Txt(hotManager.fullLabel, 13, palette.accent, FontWeight.Medium)
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line.copy(alpha = 0.65f)))
             }
             hotSwitchError?.let {
                 Spacer(Modifier.height(8.dp))
-                Txt(it, 11.5f, Color(0xFFE5484D), mono = true)
+                Txt(it, 11.5f, Color(0xFFD98A8A), mono = true)
             }
             if (exploit == ExploitKind.CVE61821) {
                 Spacer(Modifier.height(24.dp))
@@ -1351,7 +1356,7 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(palette.ink.copy(alpha = 0.05f))
                         .clickable { openDroidspacesDialog() }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -1386,7 +1391,7 @@ class MainActivity : ComponentActivity() {
                 Txt(label, 14, palette.ink, modifier = Modifier.weight(1f))
                 SnakeSwitch(checked, palette) { onChange(it) }
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line.copy(alpha = 0.65f)))
         }
     }
 
@@ -1427,7 +1432,7 @@ class MainActivity : ComponentActivity() {
                 Box(
                     modifier = Modifier
                         .size(56.dp)
-                        .clip(RoundedCornerShape(15.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(if (palette.dark) Color.Black else Color.White),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1473,7 +1478,7 @@ class MainActivity : ComponentActivity() {
                     )
                     Txt(contributor.role, 11.5f, palette.dim)
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line.copy(alpha = 0.65f)))
             }
             Spacer(Modifier.height(16.dp))
             Txt(
@@ -1502,7 +1507,7 @@ class MainActivity : ComponentActivity() {
                 Txt(label, 14, palette.ink, modifier = Modifier.weight(1f))
                 Txt("›", 16, palette.dim)
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line.copy(alpha = 0.65f)))
         }
     }
 
@@ -1548,14 +1553,14 @@ class MainActivity : ComponentActivity() {
             is MdBlock.Callout -> Box(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(palette.accent.copy(alpha = 0.08f))
                     .padding(10.dp)
             ) { MdRich(block.text, 12, palette.dim, palette) }
             is MdBlock.Code -> Box(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(palette.surface)
                     .padding(10.dp)
             ) { Txt(block.text, 11, palette.dim, mono = true) }
@@ -1565,7 +1570,7 @@ class MainActivity : ComponentActivity() {
                         Txt(header, 11.5f, palette.ink, FontWeight.Bold, modifier = Modifier.weight(1f))
                     }
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line.copy(alpha = 0.65f)))
                 block.rows.forEach { row ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                         row.forEach { cell ->
@@ -1661,7 +1666,7 @@ class MainActivity : ComponentActivity() {
             val release = droidRelease
             when {
                 droidLoading -> Txt("正在获取最新版本…", 12, palette.dim)
-                droidError != null -> Txt(droidError ?: "", 12, Color(0xFFE5484D))
+                droidError != null -> Txt(droidError ?: "", 12, Color(0xFFD98A8A))
                 release == null -> Txt("暂无可用版本。", 12, palette.dim)
                 else -> Column {
                     Txt("版本 ${release.version}", 13, palette.ink, FontWeight.Medium)
@@ -1689,7 +1694,7 @@ class MainActivity : ComponentActivity() {
                     Modifier
                         .fillMaxWidth()
                         .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(palette.line)
                 ) {
                     Box(
@@ -1702,7 +1707,7 @@ class MainActivity : ComponentActivity() {
             }
             droidSavedPath?.let {
                 Spacer(Modifier.height(10.dp))
-                Txt("已保存：$it", 11, Color(0xFF36D167), mono = true)
+                Txt("已保存：$it", 11, Color(0xFF8FBF9A), mono = true)
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1728,7 +1733,7 @@ class MainActivity : ComponentActivity() {
         Box(
             modifier = modifier
                 .height(42.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(18.dp))
                 .background(if (primary) palette.accent else palette.ink.copy(alpha = 0.07f))
                 .clickable { onClick() },
             contentAlignment = Alignment.Center

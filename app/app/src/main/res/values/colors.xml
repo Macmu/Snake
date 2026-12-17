@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 自适应图标背景：亮色纯白，暗色由 values-night 覆盖为纯黑。
-         前景是同一张位图，两套主题只换底色。 -->
-    <color name="ic_launcher_background">#FFFFFF</color>
+    <!-- 扁平蓝灰芯片图标：亮色冰灰底，深色由 values-night 覆盖为蓝黑。 -->
+    <color name="ic_launcher_background">#F2F5FA</color>
 </resources>

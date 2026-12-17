@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 深色模式：黑底，和亮色版只差背景 -->
-    <color name="ic_launcher_background">#000000</color>
+    <!-- ColorOS 深色模式：蓝黑底，配电光蓝芯片前景 -->
+    <color name="ic_launcher_background">#0E1116</color>
 </resources>
