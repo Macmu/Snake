@@ -9,7 +9,10 @@ import android.content.pm.PackageManager
 import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.location.LocationManager
+import android.media.AudioManager
 import android.net.ConnectivityManager
+import android.net.wifi.WifiManager
 import android.net.LinkProperties
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
@@ -90,9 +93,25 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.BatteryFull
+import androidx.compose.material.icons.filled.CellTower
+import androidx.compose.material.icons.filled.DeveloperBoard
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -106,6 +125,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
@@ -138,6 +158,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import roro.stellar.Stellar
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -1480,6 +1501,9 @@ class MainActivity : ComponentActivity() {
             sections = withContext(Dispatchers.IO) { collectSystemInfo(context) }
             loading = false
         }
+        fun valueOf(title: String, label: String): String? =
+            sections.firstOrNull { it.title == title }?.items?.firstOrNull { it.label == label }?.value
+
         Column(
             Modifier
                 .fillMaxSize()
@@ -1489,39 +1513,132 @@ class MainActivity : ComponentActivity() {
         ) {
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Txt("只读采集，不修改任何系统设置", 11.5f, palette.dim, modifier = Modifier.weight(1f))
-                Txt("刷新", 12, palette.accent, FontWeight.Medium, modifier = Modifier.clickable { tick++ })
+                Txt("只读采集 · 不修改系统设置", 11.5f, palette.dim, modifier = Modifier.weight(1f))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.accent.copy(alpha = 0.12f))
+                        .clickable { tick++ }
+                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Glyph(Icons.Filled.Refresh, null, Modifier.size(13.dp), palette.accent)
+                    Spacer(Modifier.width(4.dp))
+                    Txt("刷新", 11.5f, palette.accent, FontWeight.Medium)
+                }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
             if (loading && sections.isEmpty()) {
                 Txt("正在读取设备信息…", 13, palette.dim)
             }
-            sections.forEach { section ->
-                Txt(section.title, 11, palette.dim, FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
+            if (sections.isNotEmpty()) {
+                val model = valueOf("设备与系统", "型号") ?: "未知设备"
+                val os = valueOf("设备与系统", "系统") ?: "Android"
+                val soc = valueOf("SoC 与 CPU", "SoC")
+                val cores = valueOf("SoC 与 CPU", "核心数")
+                val ram = valueOf("内存", "总内存")
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.panel)
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Brush.linearGradient(listOf(palette.surface, palette.panel)))
+                        .padding(18.dp)
                 ) {
                     Column {
-                        section.items.forEach { item ->
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = 7.dp),
-                                verticalAlignment = Alignment.Top
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Txt(model, 21, palette.ink, FontWeight.Bold)
+                                Spacer(Modifier.height(3.dp))
+                                Txt(os, 12, palette.dim)
+                            }
+                            Box(
+                                Modifier.size(46.dp).clip(RoundedCornerShape(14.dp))
+                                    .background(palette.accent.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Txt(item.label, 12, palette.dim, modifier = Modifier.width(84.dp))
-                                Txt(item.value, 12, palette.ink, modifier = Modifier.weight(1f))
+                                Glyph(Icons.Filled.PhoneAndroid, null, Modifier.size(25.dp), palette.accent)
+                            }
+                        }
+                        if (soc != null || cores != null || ram != null) {
+                            Spacer(Modifier.height(14.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                soc?.let { InfoPill(it, palette) }
+                                cores?.let { InfoPill(it, palette) }
+                                ram?.let { InfoPill(it, palette) }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(18.dp))
+                sections.forEach { section ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(28.dp).clip(RoundedCornerShape(9.dp))
+                                .background(palette.accent.copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Glyph(sysInfoIcon(section.title), null, Modifier.size(16.dp), palette.accent)
+                        }
+                        Spacer(Modifier.width(9.dp))
+                        Txt(section.title, 12.5f, palette.ink, FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.panel)
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                    ) {
+                        Column {
+                            section.items.forEachIndexed { idx, item ->
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Txt(item.label, 11.5f, palette.dim, modifier = Modifier.width(92.dp))
+                                    Txt(item.value, 12, palette.ink, modifier = Modifier.weight(1f))
+                                }
+                                if (idx != section.items.lastIndex) {
+                                    Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line.copy(alpha = 0.45f)))
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
         }
+    }
+
+    @Composable
+    private fun InfoPill(text: String, palette: Palette) {
+        Box(
+            Modifier.clip(RoundedCornerShape(50)).background(palette.ink.copy(alpha = 0.06f))
+                .padding(horizontal = 10.dp, vertical = 5.dp)
+        ) {
+            Txt(text, 10.5f, palette.ink.copy(alpha = 0.85f), FontWeight.Medium, maxLines = 1)
+        }
+    }
+
+    private fun sysInfoIcon(title: String): ImageVector = when {
+        title.contains("设备") -> Icons.Filled.PhoneAndroid
+        title.contains("CPU") -> Icons.Filled.DeveloperBoard
+        title.contains("内存") -> Icons.Filled.Memory
+        title.contains("存储") -> Icons.Filled.Storage
+        title.contains("电池") -> Icons.Filled.BatteryFull
+        title.contains("屏幕") -> Icons.Filled.Smartphone
+        title.contains("蜂窝") -> Icons.Filled.CellTower
+        title.contains("网络") -> Icons.Filled.Wifi
+        title.contains("传感器") -> Icons.Filled.Sensors
+        title.contains("相机") -> Icons.Filled.PhotoCamera
+        title.contains("内核") -> Icons.Filled.Security
+        title.contains("温度") -> Icons.Filled.Thermostat
+        title.contains("音频") -> Icons.Filled.VolumeUp
+        title.contains("定位") -> Icons.Filled.LocationOn
+        title.contains("应用") -> Icons.Filled.Apps
+        else -> Icons.Outlined.Info
     }
 
     private fun collectSystemInfo(context: Context): List<SysInfoSection> {
@@ -1584,6 +1701,18 @@ class MainActivity : ComponentActivity() {
             cpu += SysInfoItem("调度器", it)
         }
         cpu += SysInfoItem("GPU", props["ro.hardware.egl"] ?: props["ro.hardware.vulkan"] ?: "未知")
+        props["ro.soc.manufacturer"]?.takeIf { it.isNotBlank() }?.let { cpu += SysInfoItem("SoC 厂商", it) }
+        props["ro.hardware.vulkan"]?.takeIf { it.isNotBlank() }?.let { cpu += SysInfoItem("Vulkan", it) }
+        props["ro.opengles.version"]?.toIntOrNull()?.let { v ->
+            cpu += SysInfoItem("OpenGL ES", "${v shr 16}.${v and 0xffff}")
+        }
+        val clusterFreqs = (0 until Runtime.getRuntime().availableProcessors()).mapNotNull { i ->
+            readLong("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq")
+        }
+        if (clusterFreqs.isNotEmpty()) {
+            val grouped = clusterFreqs.groupingBy { it }.eachCount().entries.sortedBy { it.key }
+            cpu += SysInfoItem("核心配置", grouped.joinToString(" + ") { "${it.value}×${humanFreq(it.key)}" })
+        }
         sections += SysInfoSection("SoC 与 CPU", cpu)
 
         // 内存
@@ -1597,6 +1726,11 @@ class MainActivity : ComponentActivity() {
                 mem += SysInfoItem("已用", humanBytes(mi.totalMem - mi.availMem))
                 mem += SysInfoItem("可用", humanBytes(mi.availMem))
                 mem += SysInfoItem("低内存阈值", humanBytes(mi.threshold))
+            }
+            mem += SysInfoItem("当前低内存", if (mi.lowMemory) "是" else "否")
+            mem += SysInfoItem("应用堆上限", "${am.memoryClass} MB")
+            if (am.largeMemoryClass != am.memoryClass) {
+                mem += SysInfoItem("大内存堆上限", "${am.largeMemoryClass} MB")
             }
         }
         readText("/proc/meminfo")?.let { text ->
@@ -1664,6 +1798,23 @@ class MainActivity : ComponentActivity() {
                 bat += SysInfoItem("电流", String.format(Locale.US, "%+.0f mA", cur / 1000.0))
             }
         }
+        val plugged = bi?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        val plugLabel = when (plugged) {
+            BatteryManager.BATTERY_PLUGGED_AC -> "电源适配器"
+            BatteryManager.BATTERY_PLUGGED_USB -> "USB"
+            BatteryManager.BATTERY_PLUGGED_WIRELESS -> "无线充电"
+            else -> null
+        }
+        if (plugLabel != null) bat += SysInfoItem("供电方式", plugLabel)
+        readLong("/sys/class/power_supply/battery/charge_full")?.takeIf { it > 0 }?.let {
+            bat += SysInfoItem("实际容量", "${it / 1000} mAh")
+        }
+        readLong("/sys/class/power_supply/battery/charge_full_design")?.takeIf { it > 0 }?.let {
+            bat += SysInfoItem("设计容量", "${it / 1000} mAh")
+        }
+        readLong("/sys/class/power_supply/battery/cycle_count")?.let {
+            bat += SysInfoItem("循环次数", "$it 次")
+        }
         if (bat.isNotEmpty()) sections += SysInfoSection("电池", bat)
 
         // 屏幕
@@ -1674,6 +1825,30 @@ class MainActivity : ComponentActivity() {
         runCatching { context.display?.refreshRate }.getOrNull()?.takeIf { it > 0f }?.let {
             disp += SysInfoItem("刷新率", String.format(Locale.US, "%.0f Hz", it))
         }
+        val xdpi = dm.xdpi.toDouble()
+        val ydpi = dm.ydpi.toDouble()
+        if (xdpi > 0 && ydpi > 0) {
+            val inch = Math.hypot(dm.widthPixels / xdpi, dm.heightPixels / ydpi)
+            disp += SysInfoItem("屏幕尺寸", String.format(Locale.US, "%.2f 英寸", inch))
+        }
+        val rates = runCatching {
+            context.display?.supportedModes?.map { it.refreshRate }?.distinct()?.sorted()
+        }.getOrNull()
+        if (!rates.isNullOrEmpty()) {
+            disp += SysInfoItem("支持刷新率", rates.joinToString(" / ") { String.format(Locale.US, "%.0f", it) } + " Hz")
+        }
+        val hdr = runCatching {
+            context.display?.hdrCapabilities?.supportedHdrTypes?.map { t ->
+                when (t) {
+                    1 -> "Dolby Vision"
+                    2 -> "HDR10"
+                    3 -> "HLG"
+                    4 -> "HDR10+"
+                    else -> "Type $t"
+                }
+            }
+        }.getOrNull()
+        if (!hdr.isNullOrEmpty()) disp += SysInfoItem("HDR", hdr.joinToString(" / "))
         sections += SysInfoSection("屏幕", disp)
 
         // 网络
@@ -1711,6 +1886,25 @@ class MainActivity : ComponentActivity() {
         }
         runCatching { tm?.signalStrength?.level }.getOrNull()?.takeIf { it in 0..4 }?.let {
             net += SysInfoItem("信号强度", "$it / 4")
+        }
+        runCatching {
+            val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val wi = wifi?.connectionInfo
+            if (wi != null && wi.networkId != -1) {
+                val ssid = wi.ssid?.trim('"')?.takeIf { it.isNotBlank() && it != "<unknown ssid>" }
+                if (ssid != null) net += SysInfoItem("Wi-Fi 名称", ssid)
+                if (wi.frequency > 0) {
+                    val band = when {
+                        wi.frequency in 2400..2500 -> "2.4 GHz"
+                        wi.frequency in 4900..5900 -> "5 GHz"
+                        wi.frequency >= 5925 -> "6 GHz"
+                        else -> "${wi.frequency} MHz"
+                    }
+                    net += SysInfoItem("Wi-Fi 频段", band)
+                }
+                if (wi.linkSpeed > 0) net += SysInfoItem("Wi-Fi 速率", "${wi.linkSpeed} Mbps")
+                if (wi.rssi != 0) net += SysInfoItem("Wi-Fi 信号", "${wi.rssi} dBm")
+            }
         }
         sections += SysInfoSection("网络", net)
 
@@ -1818,6 +2012,21 @@ class MainActivity : ComponentActivity() {
                 p.inputStream.bufferedReader().readText().trim()
             }.getOrNull()?.takeIf { it == "Enforcing" || it == "Permissive" }
         kern += SysInfoItem("SELinux", selinux ?: "不可用（权限受限）")
+        props["ro.boot.verifiedbootstate"]?.takeIf { it.isNotBlank() }?.let { vb ->
+            val label = when (vb) {
+                "green" -> "green（已验证）"
+                "orange" -> "orange（已解锁）"
+                "yellow" -> "yellow（自定义密钥）"
+                else -> vb
+            }
+            kern += SysInfoItem("启动验证", label)
+        }
+        props["ro.boot.flash.locked"]?.let {
+            kern += SysInfoItem("Bootloader", if (it == "1") "已锁定" else "已解锁")
+        }
+        props["ro.crypto.state"]?.takeIf { it.isNotBlank() }?.let { kern += SysInfoItem("加密状态", it) }
+        props["ro.build.type"]?.takeIf { it.isNotBlank() }?.let { kern += SysInfoItem("构建类型", it) }
+        props["ro.debuggable"]?.let { kern += SysInfoItem("可调试", if (it == "1") "是" else "否") }
         sections += SysInfoSection("内核与安全", kern)
 
         // 温度
@@ -1829,7 +2038,7 @@ class MainActivity : ComponentActivity() {
         val temps = zones.mapNotNull { z ->
             val t = readText(File(z, "type").path)
             val v = readLong(File(z, "temp").path)
-            if (t != null && v != null) "$t ${v / 1000}°C" else null
+            if (t != null && v != null && v in 1000..200000) "$t ${v / 1000}°C" else null
         }
         var tempText = temps.joinToString(" · ")
         if (tempText.isEmpty()) {
@@ -1842,7 +2051,7 @@ class MainActivity : ComponentActivity() {
                     .mapNotNull { line ->
                         val p = line.trim().split(" ", limit = 2)
                         val v = p.getOrNull(1)?.toLongOrNull()
-                        if (p.size == 2 && v != null) "${p[0]} ${v / 1000}°C" else null
+                        if (p.size == 2 && v != null && v in 1000..200000) "${p[0]} ${v / 1000}°C" else null
                     }
                     .take(8)
                     .joinToString(" · ")
@@ -1850,6 +2059,61 @@ class MainActivity : ComponentActivity() {
         }
         therm += SysInfoItem("热区", tempText.ifEmpty { "不可用（需要 Root）" })
         sections += SysInfoSection("温度", therm)
+
+        // 音频
+        val audio = mutableListOf<SysInfoItem>()
+        val amgr = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (amgr != null) {
+            amgr.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.takeIf { it.isNotBlank() }?.let {
+                audio += SysInfoItem("输出采样率", "$it Hz")
+            }
+            amgr.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.takeIf { it.isNotBlank() }?.let {
+                audio += SysInfoItem("缓冲帧数", it)
+            }
+            audio += SysInfoItem(
+                "媒体音量",
+                "${amgr.getStreamVolume(AudioManager.STREAM_MUSIC)} / ${amgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}"
+            )
+            val outs = runCatching { amgr.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull().orEmpty()
+            if (outs.isNotEmpty()) {
+                audio += SysInfoItem(
+                    "输出设备",
+                    outs.map { it.productName?.toString()?.takeIf { n -> n.isNotBlank() } ?: "未知" }
+                        .distinct().take(6).joinToString("、")
+                )
+            }
+        }
+        if (audio.isNotEmpty()) sections += SysInfoSection("音频", audio)
+
+        // 定位
+        val loc = mutableListOf<SysInfoItem>()
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (lm != null) {
+            loc += SysInfoItem(
+                "定位服务",
+                runCatching { if (lm.isLocationEnabled) "已开启" else "已关闭" }.getOrNull() ?: "未知"
+            )
+            val providers = runCatching { lm.getProviders(true) }.getOrNull().orEmpty()
+            if (providers.isNotEmpty()) loc += SysInfoItem("可用提供者", providers.joinToString("、"))
+        }
+        sections += SysInfoSection("定位", loc)
+
+        // 本应用
+        val app = mutableListOf<SysInfoItem>()
+        runCatching {
+            val pi = context.packageManager.getPackageInfo(context.packageName, 0)
+            app += SysInfoItem("版本", "${pi.versionName} (${pi.versionCode})")
+            app += SysInfoItem("包名", context.packageName)
+            app += SysInfoItem("UID", android.os.Process.myUid().toString())
+            val sig = context.packageManager.getPackageInfo(
+                context.packageName, PackageManager.GET_SIGNING_CERTIFICATES
+            ).signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+            if (sig != null) {
+                val md = MessageDigest.getInstance("SHA-256").digest(sig)
+                app += SysInfoItem("签名 SHA-256", md.joinToString("") { "%02x".format(it) })
+            }
+        }
+        if (app.isNotEmpty()) sections += SysInfoSection("应用", app)
 
         return sections
     }
