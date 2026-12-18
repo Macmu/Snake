@@ -53,6 +53,8 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -98,6 +100,7 @@ import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.DeveloperBoard
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Memory
@@ -120,6 +123,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -137,7 +141,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -148,6 +155,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
 import com.itos.coui.theme.CouiTheme
@@ -1674,41 +1682,137 @@ class MainActivity : ComponentActivity() {
         onSave: (List<String>) -> Unit
     ) {
         var list by remember(titles) { mutableStateOf(titles) }
+        var dragIndex by remember { mutableStateOf(-1) }
+        var dragPointerY by remember { mutableStateOf(0f) }
+        var dragGrabDy by remember { mutableStateOf(0f) }
+        var viewportPx by remember { mutableStateOf(0) }
+        val rowHeight = 46.dp
+        val density = LocalDensity.current
+        val rowPx = with(density) { rowHeight.toPx() }
+        val scrollState = rememberScrollState()
+
+        fun moveDragTo(target: Int) {
+            val idx = dragIndex
+            if (idx < 0 || target == idx || target !in list.indices) return
+            list = list.toMutableList().also { it.add(target, it.removeAt(idx)) }
+            dragIndex = target
+        }
+
+        fun targetIndexFor(pointerY: Float): Int {
+            val contentY = scrollState.value + pointerY
+            val top = contentY - dragGrabDy
+            return ((top + rowPx * 0.5f) / rowPx).toInt().coerceIn(0, list.lastIndex)
+        }
+
+        // 拖动靠近上下边缘时自动滚动列表
+        LaunchedEffect(dragIndex) {
+            if (dragIndex < 0) return@LaunchedEffect
+            val edge = with(density) { 48.dp.toPx() }
+            val maxStep = with(density) { 9.dp.toPx() }
+            while (true) {
+                withFrameNanos { }
+                val h = viewportPx
+                if (h <= 0) continue
+                val y = dragPointerY
+                val delta = when {
+                    y < edge -> -maxStep * ((edge - y) / edge).coerceIn(0f, 1f)
+                    y > h - edge -> maxStep * ((y - (h - edge)) / edge).coerceIn(0f, 1f)
+                    else -> 0f
+                }
+                if (delta != 0f) {
+                    scrollState.scrollBy(delta)
+                    moveDragTo(targetIndexFor(dragPointerY))
+                }
+            }
+        }
+
         SnakeDialog(palette, "模块顺序", onDismiss) {
             Column {
-                Txt("用上移 / 下移调整显示顺序，保存后长期生效。", 11.5f, palette.dim)
+                Txt("长按任意一行拖动排序，保存后长期生效。", 11.5f, palette.dim)
                 Spacer(Modifier.height(8.dp))
-                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .onSizeChanged { viewportPx = it.height }
+                        .verticalScroll(scrollState)
+                        .pointerInput(Unit) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { pos ->
+                                    if (list.isNotEmpty()) {
+                                        val contentY = scrollState.value + pos.y
+                                        val idx = (contentY / rowPx).toInt().coerceIn(0, list.lastIndex)
+                                        dragIndex = idx
+                                        dragGrabDy = contentY - idx * rowPx
+                                        dragPointerY = pos.y
+                                    }
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    dragPointerY = change.position.y
+                                    if (dragIndex >= 0) moveDragTo(targetIndexFor(change.position.y))
+                                },
+                                onDragEnd = { dragIndex = -1 },
+                                onDragCancel = { dragIndex = -1 }
+                            )
+                        }
+                ) {
                     list.forEachIndexed { i, title ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        val dragging = i == dragIndex
+                        val translation = if (dragging) {
+                            (scrollState.value + dragPointerY - dragGrabDy) - i * rowPx
+                        } else 0f
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(rowHeight)
+                                .zIndex(if (dragging) 1f else 0f)
+                                .graphicsLayer {
+                                    translationY = translation
+                                    scaleX = if (dragging) 1.02f else 1f
+                                    scaleY = if (dragging) 1.02f else 1f
+                                    shadowElevation = if (dragging) 8.dp.toPx() else 0f
+                                    shape = RoundedCornerShape(12.dp)
+                                    alpha = if (dragging) 0.96f else 1f
+                                }
                         ) {
-                            Txt(title, 12.5f, palette.ink, modifier = Modifier.weight(1f))
-                            val upColor = if (i == 0) palette.dim.copy(alpha = 0.3f) else palette.accent
-                            val downColor = if (i == list.lastIndex) palette.dim.copy(alpha = 0.3f) else palette.accent
-                            Txt(
-                                "↑", 15, upColor, FontWeight.Medium,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(enabled = i > 0) {
-                                        list = list.toMutableList().also {
-                                            val t = it[i]; it[i] = it[i - 1]; it[i - 1] = t
-                                        }
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                            Txt(
-                                "↓", 15, downColor, FontWeight.Medium,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(enabled = i < list.lastIndex) {
-                                        list = list.toMutableList().also {
-                                            val t = it[i]; it[i] = it[i + 1]; it[i + 1] = t
-                                        }
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
+                            Row(
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        if (dragging) palette.accent.copy(alpha = 0.14f) else Color.Transparent,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    Modifier.width(26.dp).fillMaxHeight(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Glyph(
+                                        Icons.Filled.DragHandle, null, Modifier.size(18.dp),
+                                        if (dragging) palette.accent else palette.dim.copy(alpha = 0.55f)
+                                    )
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Txt(
+                                    title, 12.5f,
+                                    if (dragging) palette.accent else palette.ink,
+                                    if (dragging) FontWeight.Medium else FontWeight.Normal,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (!dragging && i != list.lastIndex) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp)
+                                        .height(1.dp)
+                                        .background(palette.line.copy(alpha = 0.4f))
+                                )
+                            }
                         }
                     }
                 }
