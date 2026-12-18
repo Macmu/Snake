@@ -1696,6 +1696,36 @@ class MainActivity : ComponentActivity() {
         }
         sections += SysInfoSection("网络", net)
 
+        // 蜂窝频段：仅 modem 状态里有；普通 App 无 DUMP 权限，走 root 只读 dumpsys
+        val cell = mutableListOf<SysInfoItem>()
+        val (teleRc, teleOut) = runRootCommand("dumpsys telephony.registry", 6)
+        if (teleRc == 0 && teleOut.isNotBlank()) {
+            val tech = Regex("getRilDataRadioTechnology=\\d+\\(([A-Z_]+)\\)")
+                .find(teleOut)?.groupValues?.getOrNull(1)
+            val bands = Regex("mBands = \\[([0-9, ]+)]")
+                .find(teleOut)?.groupValues?.getOrNull(1)
+                ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+            val channel = Regex("mChannelNumber=(\\d+)").find(teleOut)?.groupValues?.getOrNull(1)
+            if (!tech.isNullOrBlank()) {
+                val label = when (tech) {
+                    "NR_SA" -> "NR SA（5G 独立组网）"
+                    "NR_NSA" -> "NR NSA（5G 非独立组网）"
+                    "LTE" -> "LTE（4G）"
+                    else -> tech
+                }
+                cell += SysInfoItem("制式", label)
+            }
+            if (bands.isNotEmpty()) {
+                val prefix = if (tech?.startsWith("NR") == true) "n" else "B"
+                cell += SysInfoItem("当前频段", bands.joinToString(" / ") { prefix + it })
+            }
+            if (!channel.isNullOrBlank() && channel != "2147483647") {
+                cell += SysInfoItem("信道 ARFCN", channel)
+            }
+        }
+        if (cell.isEmpty()) cell += SysInfoItem("当前频段", "未授权或未 Root，暂不可读（需读取 modem 状态）")
+        sections += SysInfoSection("蜂窝网络", cell)
+
         // 传感器
         val sen = mutableListOf<SysInfoItem>()
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
@@ -1736,8 +1766,8 @@ class MainActivity : ComponentActivity() {
             ?: runCatching {
                 val p = ProcessBuilder("/system/bin/getenforce").redirectErrorStream(true).start()
                 p.inputStream.bufferedReader().readText().trim()
-            }.getOrNull()?.takeIf { it.isNotBlank() }
-        kern += SysInfoItem("SELinux", selinux ?: "不可用")
+            }.getOrNull()?.takeIf { it == "Enforcing" || it == "Permissive" }
+        kern += SysInfoItem("SELinux", selinux ?: "不可用（权限受限）")
         sections += SysInfoSection("内核与安全", kern)
 
         // 温度
