@@ -1641,6 +1641,44 @@ class MainActivity : ComponentActivity() {
         else -> Icons.Outlined.Info
     }
 
+    private fun sensorTypeName(type: Int): String = when (type) {
+        android.hardware.Sensor.TYPE_ACCELEROMETER -> "加速度计"
+        android.hardware.Sensor.TYPE_MAGNETIC_FIELD -> "磁力计"
+        android.hardware.Sensor.TYPE_ORIENTATION -> "方向"
+        android.hardware.Sensor.TYPE_GYROSCOPE -> "陀螺仪"
+        android.hardware.Sensor.TYPE_LIGHT -> "光线感应"
+        android.hardware.Sensor.TYPE_PRESSURE -> "气压计"
+        android.hardware.Sensor.TYPE_TEMPERATURE -> "温度（旧）"
+        android.hardware.Sensor.TYPE_PROXIMITY -> "距离感应"
+        android.hardware.Sensor.TYPE_GRAVITY -> "重力"
+        android.hardware.Sensor.TYPE_LINEAR_ACCELERATION -> "线性加速度"
+        android.hardware.Sensor.TYPE_ROTATION_VECTOR -> "旋转矢量"
+        android.hardware.Sensor.TYPE_RELATIVE_HUMIDITY -> "相对湿度"
+        android.hardware.Sensor.TYPE_AMBIENT_TEMPERATURE -> "环境温度"
+        android.hardware.Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED -> "未校准磁力计"
+        android.hardware.Sensor.TYPE_GAME_ROTATION_VECTOR -> "游戏旋转矢量"
+        android.hardware.Sensor.TYPE_GYROSCOPE_UNCALIBRATED -> "未校准陀螺仪"
+        android.hardware.Sensor.TYPE_SIGNIFICANT_MOTION -> "显著运动"
+        android.hardware.Sensor.TYPE_STEP_DETECTOR -> "计步检测"
+        android.hardware.Sensor.TYPE_STEP_COUNTER -> "计步器"
+        android.hardware.Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR -> "地磁旋转矢量"
+        android.hardware.Sensor.TYPE_HEART_RATE -> "心率"
+        android.hardware.Sensor.TYPE_POSE_6DOF -> "6DoF 姿态"
+        android.hardware.Sensor.TYPE_STATIONARY_DETECT -> "静止检测"
+        android.hardware.Sensor.TYPE_MOTION_DETECT -> "运动检测"
+        android.hardware.Sensor.TYPE_HEART_BEAT -> "心跳"
+        android.hardware.Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT -> "低延迟离体检测"
+        android.hardware.Sensor.TYPE_ACCELEROMETER_UNCALIBRATED -> "未校准加速度计"
+        android.hardware.Sensor.TYPE_ACCELEROMETER_LIMITED_AXES -> "受限轴加速度计"
+        android.hardware.Sensor.TYPE_ACCELEROMETER_LIMITED_AXES_UNCALIBRATED -> "受限轴未校准加速度计"
+        android.hardware.Sensor.TYPE_GYROSCOPE_LIMITED_AXES -> "受限轴陀螺仪"
+        android.hardware.Sensor.TYPE_GYROSCOPE_LIMITED_AXES_UNCALIBRATED -> "受限轴未校准陀螺仪"
+        android.hardware.Sensor.TYPE_HINGE_ANGLE -> "铰链角度"
+        android.hardware.Sensor.TYPE_HEAD_TRACKER -> "头部追踪"
+        android.hardware.Sensor.TYPE_HEADING -> "航向"
+        else -> "厂商自定义（$type）"
+    }
+
     private fun collectSystemInfo(context: Context): List<SysInfoSection> {
         fun readText(path: String): String? = runCatching {
             val f = File(path)
@@ -1759,6 +1797,7 @@ class MainActivity : ComponentActivity() {
         if (sto.isNotEmpty()) sections += SysInfoSection("存储", sto)
 
         // 电池
+        var batteryTempC: Double? = null
         val bat = mutableListOf<SysInfoItem>()
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
         val bi = runCatching {
@@ -1777,7 +1816,10 @@ class MainActivity : ComponentActivity() {
         }
         if (status != null) bat += SysInfoItem("状态", status)
         val temp = bi?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
-        if (temp != null && temp != Int.MIN_VALUE) bat += SysInfoItem("温度", String.format(Locale.US, "%.1f °C", temp / 10.0))
+        if (temp != null && temp != Int.MIN_VALUE) {
+            batteryTempC = temp / 10.0
+            bat += SysInfoItem("温度", String.format(Locale.US, "%.1f °C", temp / 10.0))
+        }
         val volt = bi?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)
         if (volt != null && volt > 0) bat += SysInfoItem("电压", String.format(Locale.US, "%.2f V", volt / 1000.0))
         val health = when (bi?.getIntExtra(BatteryManager.EXTRA_HEALTH, -1)) {
@@ -1901,7 +1943,24 @@ class MainActivity : ComponentActivity() {
                         else -> "${wi.frequency} MHz"
                     }
                     net += SysInfoItem("Wi-Fi 频段", band)
+                    val ch = when {
+                        wi.frequency in 2412..2484 -> (wi.frequency - 2407) / 5
+                        wi.frequency in 5170..5885 -> (wi.frequency - 5000) / 5
+                        wi.frequency >= 5955 -> (wi.frequency - 5950) / 5
+                        else -> 0
+                    }
+                    if (ch > 0) net += SysInfoItem("Wi-Fi 信道", "$ch（${wi.frequency} MHz）")
                 }
+                val gen = when (wi.wifiStandard) {
+                    8 -> "Wi-Fi 7（802.11be）"
+                    6 -> if (wi.frequency >= 5925) "Wi-Fi 6E（802.11ax）" else "Wi-Fi 6（802.11ax）"
+                    5 -> "Wi-Fi 5（802.11ac）"
+                    4 -> "Wi-Fi 4（802.11n）"
+                    7 -> "WiGig（802.11ad）"
+                    1 -> "802.11a/b/g（旧标准）"
+                    else -> null
+                }
+                if (gen != null) net += SysInfoItem("Wi-Fi 代际", gen)
                 if (wi.linkSpeed > 0) net += SysInfoItem("Wi-Fi 速率", "${wi.linkSpeed} Mbps")
                 if (wi.rssi != 0) net += SysInfoItem("Wi-Fi 信号", "${wi.rssi} dBm")
             }
@@ -1926,6 +1985,7 @@ class MainActivity : ComponentActivity() {
                 if (bands.isNotEmpty()) cell += SysInfoItem("当前频段", bands.joinToString(" / ") { "n$it" })
                 if (arfcn != null && arfcn > 0 && arfcn != Int.MAX_VALUE)
                     cell += SysInfoItem("信道 ARFCN", arfcn.toString())
+                cell += SysInfoItem("带宽", "未提供（Android 未公开 NR 带宽）")
                 cell += SysInfoItem("来源", "Telephony API")
                 cellDone = true
             } else if (lteCid != null) {
@@ -1935,6 +1995,8 @@ class MainActivity : ComponentActivity() {
                 if (bands.isNotEmpty()) cell += SysInfoItem("当前频段", bands.joinToString(" / ") { "B$it" })
                 if (earfcn != null && earfcn > 0 && earfcn != Int.MAX_VALUE)
                     cell += SysInfoItem("信道 ARFCN", earfcn.toString())
+                val bw = runCatching<Int> { lteCid.bandwidth }.getOrNull()
+                if (bw != null && bw > 0) cell += SysInfoItem("带宽", "${bw / 1000} MHz")
                 cell += SysInfoItem("来源", "Telephony API")
                 cellDone = true
             }
@@ -1964,6 +2026,12 @@ class MainActivity : ComponentActivity() {
                 if (!channel.isNullOrBlank() && channel != "2147483647") {
                     cell += SysInfoItem("信道 ARFCN", channel)
                 }
+                val bws = Regex("mCellBandwidths=\\[([0-9, ]+)]")
+                    .find(teleOut)?.groupValues?.getOrNull(1)
+                    ?.split(",")?.mapNotNull { it.trim().toIntOrNull() }?.filter { it > 0 }.orEmpty()
+                if (bws.isNotEmpty()) {
+                    cell += SysInfoItem("带宽", bws.joinToString(" / ") { "${it / 1000} MHz" })
+                }
                 if (cell.isNotEmpty()) cell += SysInfoItem("来源", "Root dumpsys")
             }
         }
@@ -1974,10 +2042,10 @@ class MainActivity : ComponentActivity() {
         val sen = mutableListOf<SysInfoItem>()
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val sensorList = sm?.getSensorList(android.hardware.Sensor.TYPE_ALL).orEmpty()
-        sen += SysInfoItem("数量", "${sensorList.size} 个")
-        if (sensorList.isNotEmpty()) {
-            val names = sensorList.take(8).joinToString("、") { it.name }
-            sen += SysInfoItem("列表", if (sensorList.size > 8) "$names 等" else names)
+        sen += SysInfoItem("总计", "${sensorList.size} 个传感器")
+        sensorList.sortedBy { it.type }.forEach { sensor ->
+            val vendor = sensor.vendor?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
+            sen += SysInfoItem(sensorTypeName(sensor.type), sensor.name + vendor)
         }
         sections += SysInfoSection("传感器", sen)
 
@@ -1986,17 +2054,31 @@ class MainActivity : ComponentActivity() {
         val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
         val camIds = runCatching { camMgr?.cameraIdList?.toList() }.getOrNull().orEmpty()
         cam += SysInfoItem("数量", "${camIds.size} 个")
-        if (camIds.isNotEmpty()) {
-            val desc = camIds.joinToString("  ") { id ->
-                val facing = runCatching { camMgr?.getCameraCharacteristics(id)?.get(CameraCharacteristics.LENS_FACING) }.getOrNull()
-                val f = when (facing) {
-                    CameraCharacteristics.LENS_FACING_FRONT -> "前"
-                    CameraCharacteristics.LENS_FACING_BACK -> "后"
-                    else -> "外"
-                }
-                "$id:$f"
+        val camCounters = mutableMapOf<String, Int>()
+        camIds.forEach { id ->
+            val chars = runCatching { camMgr?.getCameraCharacteristics(id) }.getOrNull()
+            val facing = chars?.get(CameraCharacteristics.LENS_FACING)
+            val facingName = when (facing) {
+                CameraCharacteristics.LENS_FACING_FRONT -> "前置"
+                CameraCharacteristics.LENS_FACING_BACK -> "后置"
+                else -> "外接"
             }
-            cam += SysInfoItem("镜头", desc)
+            val n = (camCounters[facingName] ?: 0) + 1
+            camCounters[facingName] = n
+            val jpegSize: android.util.Size? = runCatching {
+                chars?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                    ?.getOutputSizes(android.graphics.ImageFormat.JPEG)
+                    ?.maxByOrNull { it.width.toLong() * it.height.toLong() }
+            }.getOrNull()
+            val resSize: android.util.Size? = jpegSize
+                ?: runCatching { chars?.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE) as? android.util.Size }.getOrNull()
+                ?: runCatching { chars?.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) as? android.util.Size }.getOrNull()
+            val cw = resSize?.getWidth() ?: 0
+            val ch = resSize?.getHeight() ?: 0
+            val mp = if (cw > 0 && ch > 0) {
+                String.format(Locale.US, "%.0f MP · %d×%d", cw.toDouble() * ch / 1_000_000.0, cw, ch)
+            } else "分辨率不可用"
+            cam += SysInfoItem("$facingName $n", "$mp（ID $id）")
         }
         sections += SysInfoSection("相机", cam)
 
@@ -2033,31 +2115,55 @@ class MainActivity : ComponentActivity() {
         val therm = mutableListOf<SysInfoItem>()
         val zones = runCatching {
             File("/sys/class/thermal").listFiles { f -> f.name.startsWith("thermal_zone") }
-                ?.sortedBy { it.name }?.take(8).orEmpty()
+                ?.sortedBy { it.name }?.take(64).orEmpty()
         }.getOrDefault(emptyList())
-        val temps = zones.mapNotNull { z ->
+        var rawTemps: List<Pair<String, Long>> = zones.mapNotNull { z ->
             val t = readText(File(z, "type").path)
             val v = readLong(File(z, "temp").path)
-            if (t != null && v != null && v in 1000..200000) "$t ${v / 1000}°C" else null
+            if (t != null && v != null) t to v else null
         }
-        var tempText = temps.joinToString(" · ")
-        if (tempText.isEmpty()) {
+        if (rawTemps.isEmpty()) {
             // 未 root 时热区通常不可读；已越狱则用一次 root 只读采集补齐。
             val script = "for z in /sys/class/thermal/thermal_zone*; do t=\$(cat \$z/type 2>/dev/null); " +
                 "v=\$(cat \$z/temp 2>/dev/null); [ -n \"\$t\" ] && [ -n \"\$v\" ] && echo \"\$t \$v\"; done"
             val (rc, out) = runRootCommand(script, 3)
             if (rc == 0 && out.isNotBlank()) {
-                tempText = out.lineSequence()
-                    .mapNotNull { line ->
-                        val p = line.trim().split(" ", limit = 2)
-                        val v = p.getOrNull(1)?.toLongOrNull()
-                        if (p.size == 2 && v != null && v in 1000..200000) "${p[0]} ${v / 1000}°C" else null
-                    }
-                    .take(8)
-                    .joinToString(" · ")
+                rawTemps = out.lineSequence().mapNotNull { line ->
+                    val p = line.trim().split(" ", limit = 2)
+                    val v = p.getOrNull(1)?.toLongOrNull()
+                    if (p.size == 2 && v != null) p[0] to v else null
+                }.toList()
             }
         }
-        therm += SysInfoItem("热区", tempText.ifEmpty { "不可用（需要 Root）" })
+        val clean = rawTemps.filter { (t, v) ->
+            v in 1000..200000 && !t.contains("-lvl") && !t.contains("ibat") && !t.contains("bcl")
+        }
+        var cpuMax: Long? = null
+        var gpuMax: Long? = null
+        var boardMax: Long? = null
+        val extra = mutableListOf<Pair<String, Long>>()
+        clean.forEach { (t, v) ->
+            val lt = t.lowercase()
+            when {
+                lt.startsWith("cpu") || lt.contains("cpuss") -> cpuMax = maxOf(cpuMax ?: v, v)
+                lt.contains("gpu") || lt.contains("kgsl") -> gpuMax = maxOf(gpuMax ?: v, v)
+                lt.contains("aoss") || lt.contains("board") || lt.contains("soc") -> boardMax = maxOf(boardMax ?: v, v)
+                lt.contains("batt") -> Unit
+                else -> extra += t to v
+            }
+        }
+        fun deg(v: Long): String = String.format(Locale.US, "%.1f°C", v / 1000.0)
+        cpuMax?.let { therm += SysInfoItem("CPU 最高", deg(it)) }
+        gpuMax?.let { therm += SysInfoItem("GPU", deg(it)) }
+        batteryTempC?.let { therm += SysInfoItem("电池", String.format(Locale.US, "%.1f°C", it)) }
+        boardMax?.let { therm += SysInfoItem("主板/系统", deg(it)) }
+        if (extra.isNotEmpty()) {
+            therm += SysInfoItem(
+                "其它热区",
+                extra.sortedByDescending { it.second }.take(3).joinToString(" · ") { "${it.first} ${deg(it.second)}" }
+            )
+        }
+        if (therm.isEmpty()) therm += SysInfoItem("热区", "不可用（需要 Root）")
         sections += SysInfoSection("温度", therm)
 
         // 音频
