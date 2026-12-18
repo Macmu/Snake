@@ -15,6 +15,10 @@
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- 设备信息页：频谱段/制式。仅读取，不修改任何通信状态；拒绝时回退 Root 只读 -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
     <!-- Android 11+ 不声明 package 就查不到/拉不起对应管理器 -->
     <queries>
         <package android:name="roro.stellar.manager" />

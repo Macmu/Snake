@@ -1,5 +1,6 @@
 package com.android.snake
 
+import android.Manifest
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
@@ -17,13 +18,17 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
 import android.os.SystemClock
+import android.telephony.CellInfoLte
+import android.telephony.CellInfoNr
 import android.telephony.TelephonyManager
 import android.util.Log
 import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -1457,6 +1462,19 @@ class MainActivity : ComponentActivity() {
         var sections by remember { mutableStateOf<List<SysInfoSection>>(emptyList()) }
         var loading by remember { mutableStateOf(true) }
         var tick by remember { mutableStateOf(0) }
+        val permLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestMultiplePermissions()
+        ) { tick++ }
+        LaunchedEffect(Unit) {
+            val needed = arrayOf(
+                Manifest.permission.READ_PHONE_STATE,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            )
+            val missing = needed.filter {
+                context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+            }
+            if (missing.isNotEmpty()) permLauncher.launch(missing.toTypedArray())
+        }
         LaunchedEffect(tick) {
             loading = true
             sections = withContext(Dispatchers.IO) { collectSystemInfo(context) }
@@ -1696,34 +1714,66 @@ class MainActivity : ComponentActivity() {
         }
         sections += SysInfoSection("网络", net)
 
-        // 蜂窝频段：仅 modem 状态里有；普通 App 无 DUMP 权限，走 root 只读 dumpsys
+        // 蜂窝频段：先走公开 Telephony API（仅需运行时权限），失败再回退 root dumpsys
         val cell = mutableListOf<SysInfoItem>()
-        val (teleRc, teleOut) = runRootCommand("dumpsys telephony.registry", 6)
-        if (teleRc == 0 && teleOut.isNotBlank()) {
-            val tech = Regex("getRilDataRadioTechnology=\\d+\\(([A-Z_]+)\\)")
-                .find(teleOut)?.groupValues?.getOrNull(1)
-            val bands = Regex("mBands = \\[([0-9, ]+)]")
-                .find(teleOut)?.groupValues?.getOrNull(1)
-                ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
-            val channel = Regex("mChannelNumber=(\\d+)").find(teleOut)?.groupValues?.getOrNull(1)
-            if (!tech.isNullOrBlank()) {
-                val label = when (tech) {
-                    "NR_SA" -> "NR SA（5G 独立组网）"
-                    "NR_NSA" -> "NR NSA（5G 非独立组网）"
-                    "LTE" -> "LTE（4G）"
-                    else -> tech
-                }
-                cell += SysInfoItem("制式", label)
-            }
-            if (bands.isNotEmpty()) {
-                val prefix = if (tech?.startsWith("NR") == true) "n" else "B"
-                cell += SysInfoItem("当前频段", bands.joinToString(" / ") { prefix + it })
-            }
-            if (!channel.isNullOrBlank() && channel != "2147483647") {
-                cell += SysInfoItem("信道 ARFCN", channel)
+        var cellDone = false
+        val tele = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        val cellInfos = runCatching { tele?.allCellInfo }.getOrNull().orEmpty()
+        if (cellInfos.isNotEmpty()) {
+            val serving = cellInfos.filter { it.isRegistered }.ifEmpty { cellInfos }
+            val nr = serving.filterIsInstance<CellInfoNr>().firstOrNull()
+            val lte = serving.filterIsInstance<CellInfoLte>().firstOrNull()
+            val nrCid = nr?.cellIdentity as? android.telephony.CellIdentityNr
+            val lteCid = lte?.cellIdentity as? android.telephony.CellIdentityLte
+            if (nrCid != null) {
+                val bands: List<Int> = runCatching<List<Int>?> { nrCid.bands?.toList() }.getOrNull().orEmpty()
+                val arfcn: Int? = runCatching<Int> { nrCid.nrarfcn }.getOrNull()
+                cell += SysInfoItem("制式", "NR（5G）")
+                if (bands.isNotEmpty()) cell += SysInfoItem("当前频段", bands.joinToString(" / ") { "n$it" })
+                if (arfcn != null && arfcn > 0 && arfcn != Int.MAX_VALUE)
+                    cell += SysInfoItem("信道 ARFCN", arfcn.toString())
+                cell += SysInfoItem("来源", "Telephony API")
+                cellDone = true
+            } else if (lteCid != null) {
+                val bands: List<Int> = runCatching<List<Int>?> { lteCid.bands?.toList() }.getOrNull().orEmpty()
+                val earfcn: Int? = runCatching<Int> { lteCid.earfcn }.getOrNull()
+                cell += SysInfoItem("制式", "LTE（4G）")
+                if (bands.isNotEmpty()) cell += SysInfoItem("当前频段", bands.joinToString(" / ") { "B$it" })
+                if (earfcn != null && earfcn > 0 && earfcn != Int.MAX_VALUE)
+                    cell += SysInfoItem("信道 ARFCN", earfcn.toString())
+                cell += SysInfoItem("来源", "Telephony API")
+                cellDone = true
             }
         }
-        if (cell.isEmpty()) cell += SysInfoItem("当前频段", "未授权或未 Root，暂不可读（需读取 modem 状态）")
+        if (!cellDone) {
+            val (teleRc, teleOut) = runRootCommand("dumpsys telephony.registry", 6)
+            if (teleRc == 0 && teleOut.isNotBlank()) {
+                val tech = Regex("getRilDataRadioTechnology=\\d+\\(([A-Z_]+)\\)")
+                    .find(teleOut)?.groupValues?.getOrNull(1)
+                val bands = Regex("mBands = \\[([0-9, ]+)]")
+                    .find(teleOut)?.groupValues?.getOrNull(1)
+                    ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+                val channel = Regex("mChannelNumber=(\\d+)").find(teleOut)?.groupValues?.getOrNull(1)
+                if (!tech.isNullOrBlank()) {
+                    val label = when (tech) {
+                        "NR_SA" -> "NR SA（5G 独立组网）"
+                        "NR_NSA" -> "NR NSA（5G 非独立组网）"
+                        "LTE" -> "LTE（4G）"
+                        else -> tech
+                    }
+                    cell += SysInfoItem("制式", label)
+                }
+                if (bands.isNotEmpty()) {
+                    val prefix = if (tech?.startsWith("NR") == true) "n" else "B"
+                    cell += SysInfoItem("当前频段", bands.joinToString(" / ") { prefix + it })
+                }
+                if (!channel.isNullOrBlank() && channel != "2147483647") {
+                    cell += SysInfoItem("信道 ARFCN", channel)
+                }
+                if (cell.isNotEmpty()) cell += SysInfoItem("来源", "Root dumpsys")
+            }
+        }
+        if (cell.isEmpty()) cell += SysInfoItem("当前频段", "未授权、未开启定位或未 Root，暂不可读")
         sections += SysInfoSection("蜂窝网络", cell)
 
         // 传感器

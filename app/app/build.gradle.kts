@@ -23,8 +23,8 @@ android {
         applicationId = "com.android.snake"
         minSdk = 33
         targetSdk = 37
-        versionCode = 130
-        versionName = "1.14"
+        versionCode = 131
+        versionName = "1.15"
         ndk {
             abiFilters.add("arm64-v8a")
         }
