@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.location.GnssStatus
 import android.location.LocationManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
@@ -113,6 +114,8 @@ import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wifi
@@ -171,6 +174,7 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 private val STAGES = listOf(
@@ -1508,8 +1512,14 @@ class MainActivity : ComponentActivity() {
                     .split("\n").filter { it.isNotBlank() }
             )
         }
+        var hidden by remember {
+            mutableStateOf(
+                prefs.getString("sysinfo_hidden", "").orEmpty()
+                    .split("\n").filter { it.isNotBlank() }.toSet()
+            )
+        }
         var orderOpen by remember { mutableStateOf(false) }
-        val ordered = remember(sections, order) {
+        val allOrdered = remember(sections, order) {
             sections.sortedWith(
                 compareBy(
                     { s ->
@@ -1519,6 +1529,9 @@ class MainActivity : ComponentActivity() {
                     { it.title }
                 )
             )
+        }
+        val ordered = remember(allOrdered, hidden) {
+            allOrdered.filter { it.title !in hidden }
         }
         val permLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
@@ -1664,11 +1677,16 @@ class MainActivity : ComponentActivity() {
         if (orderOpen) {
             SysInfoOrderDialog(
                 palette = palette,
-                titles = ordered.map { it.title },
+                titles = allOrdered.map { it.title },
+                hidden = hidden,
                 onDismiss = { orderOpen = false },
-                onSave = { newOrder ->
+                onSave = { newOrder, newHidden ->
                     order = newOrder
-                    prefs.edit().putString("sysinfo_order", newOrder.joinToString("\n")).apply()
+                    hidden = newHidden
+                    prefs.edit()
+                        .putString("sysinfo_order", newOrder.joinToString("\n"))
+                        .putString("sysinfo_hidden", newHidden.joinToString("\n"))
+                        .apply()
                 }
             )
         }
@@ -1678,10 +1696,12 @@ class MainActivity : ComponentActivity() {
     private fun SysInfoOrderDialog(
         palette: Palette,
         titles: List<String>,
+        hidden: Set<String>,
         onDismiss: () -> Unit,
-        onSave: (List<String>) -> Unit
+        onSave: (List<String>, Set<String>) -> Unit
     ) {
         var list by remember(titles) { mutableStateOf(titles) }
+        var hiddenSet by remember(hidden) { mutableStateOf(hidden) }
         var dragIndex by remember { mutableStateOf(-1) }
         var dragOffset by remember { mutableStateOf(0f) }
         var dragPointerY by remember { mutableStateOf(0f) }
@@ -1736,7 +1756,7 @@ class MainActivity : ComponentActivity() {
 
         SnakeDialog(palette, "模块顺序", onDismiss) {
             Column {
-                Txt("长按任意一行拖动排序，保存后长期生效。", 11.5f, palette.dim)
+                Txt("长按任意一行拖动排序，右侧眼睛可隐藏模块，保存后长期生效。", 11.5f, palette.dim)
                 Spacer(Modifier.height(8.dp))
                 Column(
                     Modifier
@@ -1804,12 +1824,34 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                                 Spacer(Modifier.width(6.dp))
+                                val isHidden = title in hiddenSet
                                 Txt(
                                     title, 12.5f,
-                                    if (dragging) palette.accent else palette.ink,
+                                    when {
+                                        dragging -> palette.accent
+                                        isHidden -> palette.dim.copy(alpha = 0.5f)
+                                        else -> palette.ink
+                                    },
                                     if (dragging) FontWeight.Medium else FontWeight.Normal,
                                     modifier = Modifier.weight(1f)
                                 )
+                                Box(
+                                    Modifier
+                                        .width(40.dp)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            hiddenSet = if (isHidden) hiddenSet - title else hiddenSet + title
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Glyph(
+                                        if (isHidden) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        null,
+                                        Modifier.size(18.dp),
+                                        if (isHidden) palette.dim.copy(alpha = 0.45f) else palette.accent
+                                    )
+                                }
                             }
                             if (!dragging && i != list.lastIndex) {
                                 Box(
@@ -1841,7 +1883,7 @@ class MainActivity : ComponentActivity() {
                         Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .background(palette.accent)
-                            .clickable { onSave(list); onDismiss() }
+                            .clickable { onSave(list, hiddenSet); onDismiss() }
                             .padding(horizontal = 18.dp, vertical = 8.dp)
                     ) {
                         Txt("保存", 12, Color.White, FontWeight.Medium)
@@ -1916,6 +1958,53 @@ class MainActivity : ComponentActivity() {
         android.hardware.Sensor.TYPE_HEAD_TRACKER -> "头部追踪"
         android.hardware.Sensor.TYPE_HEADING -> "航向"
         else -> "厂商自定义（$type）"
+    }
+
+    private data class GnssSnapshot(
+        val total: Int,
+        val used: Int,
+        val byType: List<Triple<Int, Int, Int>>
+    )
+
+    /** 注册一次 GNSS 状态回调，等设备上报一帧后汇总各星座卫星数。 */
+    private fun waitGnssStatus(context: Context, lm: LocationManager): GnssSnapshot? {
+        val latch = CountDownLatch(1)
+        var snapshot: GnssSnapshot? = null
+        val callback = object : GnssStatus.Callback() {
+            override fun onSatelliteStatusChanged(status: GnssStatus) {
+                if (latch.count == 0L) return
+                val total = status.satelliteCount
+                var used = 0
+                val counts = LinkedHashMap<Int, IntArray>()
+                for (i in 0 until total) {
+                    val type = runCatching { status.getConstellationType(i) }.getOrDefault(GnssStatus.CONSTELLATION_UNKNOWN)
+                    val inFix = runCatching { status.usedInFix(i) }.getOrDefault(false)
+                    val arr = counts.getOrPut(type) { intArrayOf(0, 0) }
+                    arr[0] += 1
+                    if (inFix) {
+                        arr[1] += 1
+                        used += 1
+                    }
+                }
+                snapshot = GnssSnapshot(
+                    total = total,
+                    used = used,
+                    byType = counts.map { (type, arr) -> Triple(type, arr[0], arr[1]) }
+                )
+                latch.countDown()
+            }
+        }
+        val registered = runCatching {
+            lm.registerGnssStatusCallback(context.mainExecutor, callback)
+        }.getOrDefault(false)
+        if (!registered) return null
+        try {
+            latch.await(1800, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+        } finally {
+            runCatching { lm.unregisterGnssStatusCallback(callback) }
+        }
+        return snapshot
     }
 
     private fun collectSystemInfo(context: Context): List<SysInfoSection> {
@@ -2440,6 +2529,44 @@ class MainActivity : ComponentActivity() {
             )
             val providers = runCatching { lm.getProviders(true) }.getOrNull().orEmpty()
             if (providers.isNotEmpty()) loc += SysInfoItem("可用提供者", providers.joinToString("、"))
+            val granted = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+            val locationOn = runCatching { lm.isLocationEnabled }.getOrDefault(false)
+            val snap = if (granted && locationOn) {
+                runCatching { waitGnssStatus(context, lm) }.getOrNull()
+            } else null
+            if (snap != null && snap.total > 0) {
+                loc += SysInfoItem(
+                    "可视卫星",
+                    "${snap.total} 颗" + if (snap.used > 0) " · 参与定位 ${snap.used} 颗" else ""
+                )
+                val order = listOf(
+                    GnssStatus.CONSTELLATION_BEIDOU to "北斗（中国）",
+                    GnssStatus.CONSTELLATION_GPS to "GPS（美国）",
+                    GnssStatus.CONSTELLATION_GLONASS to "GLONASS（俄罗斯）",
+                    GnssStatus.CONSTELLATION_GALILEO to "Galileo（欧盟）",
+                    GnssStatus.CONSTELLATION_QZSS to "QZSS（日本）",
+                    GnssStatus.CONSTELLATION_IRNSS to "NavIC（印度）",
+                    GnssStatus.CONSTELLATION_SBAS to "SBAS（增强）",
+                    GnssStatus.CONSTELLATION_UNKNOWN to "未知类型"
+                )
+                val byName = snap.byType.associateBy { it.first }
+                order.forEach { (type, label) ->
+                    val c = byName[type] ?: return@forEach
+                    if (c.second > 0) {
+                        loc += SysInfoItem(
+                            label,
+                            "${c.second} 颗" + if (c.third > 0) " · 定位 ${c.third}" else ""
+                        )
+                    }
+                }
+            } else if (!granted) {
+                loc += SysInfoItem("卫星", "需要定位权限")
+            } else if (!locationOn) {
+                loc += SysInfoItem("卫星", "定位服务已关闭")
+            } else {
+                loc += SysInfoItem("卫星", "暂无 GNSS 卫星状态")
+            }
         }
         sections += SysInfoSection("定位", loc)
 
