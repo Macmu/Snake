@@ -1,10 +1,25 @@
 package com.android.snake
 
+import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.SensorManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.StatFs
+import android.os.SystemClock
+import android.telephony.TelephonyManager
 import android.util.Log
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -145,7 +160,7 @@ private val CONTRIBUTORS = listOf(
     Contributor("ItosEO", "COUI-Kit")
 )
 
-private enum class Page { HOME, COMMANDS, EXTRAS, ABOUT, MANUAL }
+private enum class Page { HOME, COMMANDS, EXTRAS, ABOUT, MANUAL, INFO }
 
 private sealed interface CmdLine {
     data class Input(val text: String) : CmdLine
@@ -393,6 +408,7 @@ class MainActivity : ComponentActivity() {
                             Page.EXTRAS -> ExtrasPage(palette)
                             Page.ABOUT -> AboutPage(palette)
                             Page.MANUAL -> ManualPage(palette)
+                            Page.INFO -> SystemInfoPage(palette)
                             Page.HOME -> Unit
                         }
                     }
@@ -421,6 +437,7 @@ class MainActivity : ComponentActivity() {
             Page.EXTRAS -> "扩展"
             Page.ABOUT -> "关于"
             Page.MANUAL -> "使用手册"
+            Page.INFO -> "设备信息"
             Page.HOME -> ""
         }
         Row(
@@ -1296,6 +1313,22 @@ class MainActivity : ComponentActivity() {
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding()
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { page = Page.INFO }
+                    .padding(vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Txt("设备信息", 14, palette.ink, FontWeight.Medium)
+                    Spacer(Modifier.height(3.dp))
+                    Txt("系统 / CPU / 内存 / 存储 / 电池 / 网络 / 传感器", 11.5f, palette.dim)
+                }
+                Txt("查看", 12, palette.accent)
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line))
+            Spacer(Modifier.height(6.dp))
             if (exploit != ExploitKind.UNSUPPORTED) {
                 if (!isVivoV2505a()) {
                     SwitchRow("越狱后禁用安全弹窗", antiRootGuard, palette) { updateAntiRootGuard(it) }
@@ -1409,6 +1442,336 @@ class MainActivity : ComponentActivity() {
                     .background(Color.White)
             )
         }
+    }
+
+    /* -------- 设备信息页 --------
+     * 数据项覆盖范围参考 Athena (Apache-2.0) 与 SysInfo (MIT) 的公开功能，
+     * 读取实现为本项目独立编写的只读采集，不复制其源码。 */
+
+    private data class SysInfoItem(val label: String, val value: String)
+    private data class SysInfoSection(val title: String, val items: List<SysInfoItem>)
+
+    @Composable
+    private fun SystemInfoPage(palette: Palette) {
+        val context = LocalContext.current
+        var sections by remember { mutableStateOf<List<SysInfoSection>>(emptyList()) }
+        var loading by remember { mutableStateOf(true) }
+        var tick by remember { mutableStateOf(0) }
+        LaunchedEffect(tick) {
+            loading = true
+            sections = withContext(Dispatchers.IO) { collectSystemInfo(context) }
+            loading = false
+        }
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
+        ) {
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Txt("只读采集，不修改任何系统设置", 11.5f, palette.dim, modifier = Modifier.weight(1f))
+                Txt("刷新", 12, palette.accent, FontWeight.Medium, modifier = Modifier.clickable { tick++ })
+            }
+            Spacer(Modifier.height(14.dp))
+            if (loading && sections.isEmpty()) {
+                Txt("正在读取设备信息…", 13, palette.dim)
+            }
+            sections.forEach { section ->
+                Txt(section.title, 11, palette.dim, FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.panel)
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                ) {
+                    Column {
+                        section.items.forEach { item ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Txt(item.label, 12, palette.dim, modifier = Modifier.width(84.dp))
+                                Txt(item.value, 12, palette.ink, modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+
+    private fun collectSystemInfo(context: Context): List<SysInfoSection> {
+        fun readText(path: String): String? = runCatching {
+            val f = File(path)
+            if (f.isFile && f.canRead()) f.readText().trim().takeIf { it.isNotEmpty() } else null
+        }.getOrNull()
+        fun readLong(path: String): Long? = readText(path)?.toLongOrNull()
+        fun humanBytes(v: Long): String {
+            if (v <= 0) return "0 B"
+            val gb = v / 1024.0 / 1024.0 / 1024.0
+            return if (gb >= 1.0) String.format(Locale.US, "%.1f GB", gb)
+            else String.format(Locale.US, "%.0f MB", v / 1024.0 / 1024.0)
+        }
+        fun humanUptime(ms: Long): String {
+            val sec = ms / 1000
+            val d = sec / 86400
+            val h = (sec % 86400) / 3600
+            val m = (sec % 3600) / 60
+            return if (d > 0) "${d}天 ${h}小时 ${m}分" else "${h}小时 ${m}分"
+        }
+        fun humanFreq(khz: Long): String =
+            if (khz >= 1_000_000) String.format(Locale.US, "%.2f GHz", khz / 1_000_000.0)
+            else String.format(Locale.US, "%.0f MHz", khz / 1000.0)
+
+        val props = runCatching {
+            val p = ProcessBuilder("/system/bin/getprop").redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText()
+            p.waitFor()
+            Regex("^\\[(.+?)]\\s*:\\s*\\[(.*)]$", RegexOption.MULTILINE)
+                .findAll(out)
+                .associate { it.groupValues[1] to it.groupValues[2] }
+        }.getOrDefault(emptyMap())
+
+        val sections = mutableListOf<SysInfoSection>()
+
+        // 设备与系统
+        val dev = mutableListOf<SysInfoItem>()
+        dev += SysInfoItem("型号", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+        dev += SysInfoItem("代号", "${Build.DEVICE} / ${Build.BOARD}")
+        dev += SysInfoItem("系统", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        if (Build.VERSION.SECURITY_PATCH.isNotBlank())
+            dev += SysInfoItem("安全补丁", Build.VERSION.SECURITY_PATCH)
+        dev += SysInfoItem("构建", "${Build.ID} · ${Build.DISPLAY}")
+        dev += SysInfoItem("ABI", Build.SUPPORTED_ABIS.joinToString(", "))
+        dev += SysInfoItem("指纹", Build.FINGERPRINT)
+        dev += SysInfoItem("运行时间", humanUptime(SystemClock.elapsedRealtime()))
+        sections += SysInfoSection("设备与系统", dev)
+
+        // SoC / CPU
+        val cpu = mutableListOf<SysInfoItem>()
+        cpu += SysInfoItem("SoC", props["ro.soc.model"] ?: props["ro.board.platform"] ?: "未知")
+        cpu += SysInfoItem("硬件", props["ro.hardware"] ?: Build.HARDWARE)
+        cpu += SysInfoItem("核心数", "${Runtime.getRuntime().availableProcessors()} 核")
+        cpu += SysInfoItem("架构", Build.SUPPORTED_ABIS.firstOrNull() ?: "未知")
+        val minFreq = readLong("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_min_freq") ?: 0L
+        val maxFreq = readLong("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq") ?: 0L
+        if (maxFreq > 0) cpu += SysInfoItem("频率范围", "${humanFreq(minFreq)} – ${humanFreq(maxFreq)}")
+        readText("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")?.let {
+            cpu += SysInfoItem("调度器", it)
+        }
+        cpu += SysInfoItem("GPU", props["ro.hardware.egl"] ?: props["ro.hardware.vulkan"] ?: "未知")
+        sections += SysInfoSection("SoC 与 CPU", cpu)
+
+        // 内存
+        val mem = mutableListOf<SysInfoItem>()
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        if (am != null) {
+            runCatching { am.getMemoryInfo(mi) }
+            if (mi.totalMem > 0) {
+                mem += SysInfoItem("总内存", humanBytes(mi.totalMem))
+                mem += SysInfoItem("已用", humanBytes(mi.totalMem - mi.availMem))
+                mem += SysInfoItem("可用", humanBytes(mi.availMem))
+                mem += SysInfoItem("低内存阈值", humanBytes(mi.threshold))
+            }
+        }
+        readText("/proc/meminfo")?.let { text ->
+            val map = text.lineSequence().mapNotNull { line ->
+                val p = line.split(":", limit = 2)
+                if (p.size == 2) p[0].trim() to p[1].trim() else null
+            }.toMap()
+            map["SwapTotal"]?.split(" ")?.firstOrNull()?.toLongOrNull()?.let { sw ->
+                val free = map["SwapFree"]?.split(" ")?.firstOrNull()?.toLongOrNull() ?: 0L
+                if (sw > 0) mem += SysInfoItem("交换分区", "${humanBytes((sw - free) * 1024)} / ${humanBytes(sw * 1024)}")
+            }
+        }
+        if (mem.isNotEmpty()) sections += SysInfoSection("内存", mem)
+
+        // 存储
+        val sto = mutableListOf<SysInfoItem>()
+        runCatching {
+            val st = StatFs(Environment.getDataDirectory().absolutePath)
+            val total = st.totalBytes
+            val avail = st.availableBytes
+            val used = (total - avail).coerceAtLeast(0)
+            sto += SysInfoItem("数据分区", "${humanBytes(used)} / ${humanBytes(total)}")
+            sto += SysInfoItem("可用", humanBytes(avail))
+            if (total > 0) sto += SysInfoItem("使用率", "${used * 100 / total}%")
+        }
+        if (sto.isNotEmpty()) sections += SysInfoSection("存储", sto)
+
+        // 电池
+        val bat = mutableListOf<SysInfoItem>()
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val bi = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        val level = bi?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)?.takeIf { it >= 0 }
+            ?: bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
+        val scale = bi?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        if (level != null && scale > 0) bat += SysInfoItem("电量", "${level * 100 / scale}%")
+        val status = when (bi?.getIntExtra(BatteryManager.EXTRA_STATUS, -1)) {
+            BatteryManager.BATTERY_STATUS_CHARGING -> "充电中"
+            BatteryManager.BATTERY_STATUS_DISCHARGING -> "放电中"
+            BatteryManager.BATTERY_STATUS_FULL -> "已充满"
+            BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "未充电"
+            else -> null
+        }
+        if (status != null) bat += SysInfoItem("状态", status)
+        val temp = bi?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+        if (temp != null && temp != Int.MIN_VALUE) bat += SysInfoItem("温度", String.format(Locale.US, "%.1f °C", temp / 10.0))
+        val volt = bi?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)
+        if (volt != null && volt > 0) bat += SysInfoItem("电压", String.format(Locale.US, "%.2f V", volt / 1000.0))
+        val health = when (bi?.getIntExtra(BatteryManager.EXTRA_HEALTH, -1)) {
+            BatteryManager.BATTERY_HEALTH_GOOD -> "良好"
+            BatteryManager.BATTERY_HEALTH_OVERHEAT -> "过热"
+            BatteryManager.BATTERY_HEALTH_DEAD -> "耗尽"
+            BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "过压"
+            BatteryManager.BATTERY_HEALTH_COLD -> "过冷"
+            else -> null
+        }
+        if (health != null) bat += SysInfoItem("健康", health)
+        bi?.getStringExtra(BatteryManager.EXTRA_TECHNOLOGY)?.takeIf { it.isNotBlank() }?.let {
+            bat += SysInfoItem("材质", it)
+        }
+        runCatching {
+            val cur = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+            if (cur != null && cur != Int.MIN_VALUE && cur != 0) {
+                bat += SysInfoItem("电流", String.format(Locale.US, "%+.0f mA", cur / 1000.0))
+            }
+        }
+        if (bat.isNotEmpty()) sections += SysInfoSection("电池", bat)
+
+        // 屏幕
+        val disp = mutableListOf<SysInfoItem>()
+        val dm = context.resources.displayMetrics
+        disp += SysInfoItem("分辨率", "${dm.widthPixels} × ${dm.heightPixels}")
+        disp += SysInfoItem("密度", "${dm.densityDpi} dpi")
+        runCatching { context.display?.refreshRate }.getOrNull()?.takeIf { it > 0f }?.let {
+            disp += SysInfoItem("刷新率", String.format(Locale.US, "%.0f Hz", it))
+        }
+        sections += SysInfoSection("屏幕", disp)
+
+        // 网络
+        val net = mutableListOf<SysInfoItem>()
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val active = runCatching { cm?.activeNetwork }.getOrNull()
+        val caps = active?.let { runCatching { cm?.getNetworkCapabilities(it) }.getOrNull() }
+        val type = when {
+            caps == null -> "未连接"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "蜂窝网络"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "以太网"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+            else -> "其他"
+        }
+        net += SysInfoItem("连接", type)
+        active?.let { runCatching { cm?.getLinkProperties(it) }.getOrNull() }?.let { lp: LinkProperties ->
+            lp.linkAddresses.firstOrNull()?.address?.hostAddress?.let { net += SysInfoItem("本机地址", it) }
+            lp.dnsServers.takeIf { it.isNotEmpty() }?.let { net += SysInfoItem("DNS", it.joinToString(", ") { d -> d.hostAddress ?: "" }) }
+            lp.interfaceName?.takeIf { it.isNotBlank() }?.let { net += SysInfoItem("接口", it) }
+            if (lp.mtu > 0) net += SysInfoItem("MTU", lp.mtu.toString())
+        }
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        runCatching { tm?.networkOperatorName }.getOrNull()?.takeIf { it.isNotBlank() }?.let { net += SysInfoItem("运营商", it) }
+            ?: runCatching { tm?.simOperatorName }.getOrNull()?.takeIf { it.isNotBlank() }?.let { net += SysInfoItem("运营商", it) }
+        runCatching { tm?.dataNetworkType }.getOrNull()?.takeIf { it != 0 }?.let { nt ->
+            val name = when (nt) {
+                13 -> "LTE"
+                19 -> "LTE-CA"
+                20 -> "NR 5G"
+                18 -> "IWLAN"
+                else -> "类型 $nt"
+            }
+            net += SysInfoItem("移动数据", name)
+        }
+        runCatching { tm?.signalStrength?.level }.getOrNull()?.takeIf { it in 0..4 }?.let {
+            net += SysInfoItem("信号强度", "$it / 4")
+        }
+        sections += SysInfoSection("网络", net)
+
+        // 传感器
+        val sen = mutableListOf<SysInfoItem>()
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val sensorList = sm?.getSensorList(android.hardware.Sensor.TYPE_ALL).orEmpty()
+        sen += SysInfoItem("数量", "${sensorList.size} 个")
+        if (sensorList.isNotEmpty()) {
+            val names = sensorList.take(8).joinToString("、") { it.name }
+            sen += SysInfoItem("列表", if (sensorList.size > 8) "$names 等" else names)
+        }
+        sections += SysInfoSection("传感器", sen)
+
+        // 相机
+        val cam = mutableListOf<SysInfoItem>()
+        val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+        val camIds = runCatching { camMgr?.cameraIdList?.toList() }.getOrNull().orEmpty()
+        cam += SysInfoItem("数量", "${camIds.size} 个")
+        if (camIds.isNotEmpty()) {
+            val desc = camIds.joinToString("  ") { id ->
+                val facing = runCatching { camMgr?.getCameraCharacteristics(id)?.get(CameraCharacteristics.LENS_FACING) }.getOrNull()
+                val f = when (facing) {
+                    CameraCharacteristics.LENS_FACING_FRONT -> "前"
+                    CameraCharacteristics.LENS_FACING_BACK -> "后"
+                    else -> "外"
+                }
+                "$id:$f"
+            }
+            cam += SysInfoItem("镜头", desc)
+        }
+        sections += SysInfoSection("相机", cam)
+
+        // 内核与安全
+        val kern = mutableListOf<SysInfoItem>()
+        kern += SysInfoItem("内核", System.getProperty("os.version") ?: "未知")
+        readText("/proc/version")?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() }?.let {
+            kern += SysInfoItem("版本串", it)
+        }
+        val selinux = readText("/sys/fs/selinux/enforce")?.let { if (it.trim() == "1") "Enforcing" else "Permissive" }
+            ?: runCatching {
+                val p = ProcessBuilder("/system/bin/getenforce").redirectErrorStream(true).start()
+                p.inputStream.bufferedReader().readText().trim()
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+        kern += SysInfoItem("SELinux", selinux ?: "不可用")
+        sections += SysInfoSection("内核与安全", kern)
+
+        // 温度
+        val therm = mutableListOf<SysInfoItem>()
+        val zones = runCatching {
+            File("/sys/class/thermal").listFiles { f -> f.name.startsWith("thermal_zone") }
+                ?.sortedBy { it.name }?.take(8).orEmpty()
+        }.getOrDefault(emptyList())
+        val temps = zones.mapNotNull { z ->
+            val t = readText(File(z, "type").path)
+            val v = readLong(File(z, "temp").path)
+            if (t != null && v != null) "$t ${v / 1000}°C" else null
+        }
+        var tempText = temps.joinToString(" · ")
+        if (tempText.isEmpty()) {
+            // 未 root 时热区通常不可读；已越狱则用一次 root 只读采集补齐。
+            val script = "for z in /sys/class/thermal/thermal_zone*; do t=\$(cat \$z/type 2>/dev/null); " +
+                "v=\$(cat \$z/temp 2>/dev/null); [ -n \"\$t\" ] && [ -n \"\$v\" ] && echo \"\$t \$v\"; done"
+            val (rc, out) = runRootCommand(script, 3)
+            if (rc == 0 && out.isNotBlank()) {
+                tempText = out.lineSequence()
+                    .mapNotNull { line ->
+                        val p = line.trim().split(" ", limit = 2)
+                        val v = p.getOrNull(1)?.toLongOrNull()
+                        if (p.size == 2 && v != null) "${p[0]} ${v / 1000}°C" else null
+                    }
+                    .take(8)
+                    .joinToString(" · ")
+            }
+        }
+        therm += SysInfoItem("热区", tempText.ifEmpty { "不可用（需要 Root）" })
+        sections += SysInfoSection("温度", therm)
+
+        return sections
     }
 
     /* -------- 关于页 -------- */
