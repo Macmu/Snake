@@ -10,7 +10,10 @@ import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.location.GnssStatus
+import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Looper
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
@@ -1966,7 +1969,7 @@ class MainActivity : ComponentActivity() {
         val byType: List<Triple<Int, Int, Int>>
     )
 
-    /** 注册一次 GNSS 状态回调，等设备上报一帧后汇总各星座卫星数。 */
+    /** 注册一次 GNSS 状态回调并主动触发一次定位，等设备上报一帧后汇总各星座卫星数。 */
     private fun waitGnssStatus(context: Context, lm: LocationManager): GnssSnapshot? {
         val latch = CountDownLatch(1)
         var snapshot: GnssSnapshot? = null
@@ -1998,11 +2001,24 @@ class MainActivity : ComponentActivity() {
             lm.registerGnssStatusCallback(context.mainExecutor, callback)
         }.getOrDefault(false)
         if (!registered) return null
+        // 部分机型只有存在定位请求时才启动 GNSS 引擎并上报卫星状态
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {}
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+            @Deprecated("Deprecated in Java")
+            override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+        }
+        val requested = runCatching {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, listener, Looper.getMainLooper())
+            true
+        }.getOrDefault(false)
         try {
-            latch.await(1800, TimeUnit.MILLISECONDS)
+            latch.await(4500, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
         } finally {
             runCatching { lm.unregisterGnssStatusCallback(callback) }
+            if (requested) runCatching { lm.removeUpdates(listener) }
         }
         return snapshot
     }
