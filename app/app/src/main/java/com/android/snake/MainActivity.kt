@@ -107,6 +107,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Thermostat
@@ -187,6 +188,15 @@ private val CONTRIBUTORS = listOf(
 )
 
 private enum class Page { HOME, COMMANDS, EXTRAS, ABOUT, MANUAL, INFO }
+
+/** 设备信息页默认模块顺序；传感器内容最长、参考价值最低，默认放最后。 */
+private val SYSINFO_DEFAULT_ORDER = listOf(
+    "设备与系统", "SoC 与 CPU", "内存", "存储", "电池", "屏幕",
+    "网络", "蜂窝网络", "相机", "内核与安全", "温度", "音频", "定位", "应用", "传感器"
+)
+
+private fun sysInfoOrderIndex(title: String): Int =
+    SYSINFO_DEFAULT_ORDER.indexOf(title).let { if (it >= 0) it else SYSINFO_DEFAULT_ORDER.size }
 
 private sealed interface CmdLine {
     data class Input(val text: String) : CmdLine
@@ -1483,6 +1493,25 @@ class MainActivity : ComponentActivity() {
         var sections by remember { mutableStateOf<List<SysInfoSection>>(emptyList()) }
         var loading by remember { mutableStateOf(true) }
         var tick by remember { mutableStateOf(0) }
+        val prefs = remember { context.getSharedPreferences("pyb110", Context.MODE_PRIVATE) }
+        var order by remember {
+            mutableStateOf(
+                prefs.getString("sysinfo_order", "").orEmpty()
+                    .split("\n").filter { it.isNotBlank() }
+            )
+        }
+        var orderOpen by remember { mutableStateOf(false) }
+        val ordered = remember(sections, order) {
+            sections.sortedWith(
+                compareBy(
+                    { s ->
+                        val i = order.indexOf(s.title)
+                        if (i >= 0) i else 1000 + sysInfoOrderIndex(s.title)
+                    },
+                    { it.title }
+                )
+            )
+        }
         val permLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
         ) { tick++ }
@@ -1514,17 +1543,31 @@ class MainActivity : ComponentActivity() {
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Txt("只读采集 · 不修改系统设置", 11.5f, palette.dim, modifier = Modifier.weight(1f))
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(palette.accent.copy(alpha = 0.12f))
-                        .clickable { tick++ }
-                        .padding(horizontal = 11.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Glyph(Icons.Filled.Refresh, null, Modifier.size(13.dp), palette.accent)
-                    Spacer(Modifier.width(4.dp))
-                    Txt("刷新", 11.5f, palette.accent, FontWeight.Medium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(palette.ink.copy(alpha = 0.06f))
+                            .clickable { orderOpen = true }
+                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Glyph(Icons.Filled.Sort, null, Modifier.size(13.dp), palette.ink.copy(alpha = 0.8f))
+                        Spacer(Modifier.width(4.dp))
+                        Txt("排序", 11.5f, palette.ink.copy(alpha = 0.85f), FontWeight.Medium)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(palette.accent.copy(alpha = 0.12f))
+                            .clickable { tick++ }
+                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Glyph(Icons.Filled.Refresh, null, Modifier.size(13.dp), palette.accent)
+                        Spacer(Modifier.width(4.dp))
+                        Txt("刷新", 11.5f, palette.accent, FontWeight.Medium)
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -1570,7 +1613,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                sections.forEach { section ->
+                ordered.forEach { section ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier.size(28.dp).clip(RoundedCornerShape(9.dp))
@@ -1609,6 +1652,90 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Spacer(Modifier.height(8.dp))
+        }
+        if (orderOpen) {
+            SysInfoOrderDialog(
+                palette = palette,
+                titles = ordered.map { it.title },
+                onDismiss = { orderOpen = false },
+                onSave = { newOrder ->
+                    order = newOrder
+                    prefs.edit().putString("sysinfo_order", newOrder.joinToString("\n")).apply()
+                }
+            )
+        }
+    }
+
+    @Composable
+    private fun SysInfoOrderDialog(
+        palette: Palette,
+        titles: List<String>,
+        onDismiss: () -> Unit,
+        onSave: (List<String>) -> Unit
+    ) {
+        var list by remember(titles) { mutableStateOf(titles) }
+        SnakeDialog(palette, "模块顺序", onDismiss) {
+            Column {
+                Txt("用上移 / 下移调整显示顺序，保存后长期生效。", 11.5f, palette.dim)
+                Spacer(Modifier.height(8.dp))
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    list.forEachIndexed { i, title ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Txt(title, 12.5f, palette.ink, modifier = Modifier.weight(1f))
+                            val upColor = if (i == 0) palette.dim.copy(alpha = 0.3f) else palette.accent
+                            val downColor = if (i == list.lastIndex) palette.dim.copy(alpha = 0.3f) else palette.accent
+                            Txt(
+                                "↑", 15, upColor, FontWeight.Medium,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = i > 0) {
+                                        list = list.toMutableList().also {
+                                            val t = it[i]; it[i] = it[i - 1]; it[i - 1] = t
+                                        }
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                            Txt(
+                                "↓", 15, downColor, FontWeight.Medium,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = i < list.lastIndex) {
+                                        list = list.toMutableList().also {
+                                            val t = it[i]; it[i] = it[i + 1]; it[i + 1] = t
+                                        }
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Txt(
+                        "恢复默认", 12, palette.dim, FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                list = SYSINFO_DEFAULT_ORDER.filter { it in titles } +
+                                    titles.filter { it !in SYSINFO_DEFAULT_ORDER }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.accent)
+                            .clickable { onSave(list); onDismiss() }
+                            .padding(horizontal = 18.dp, vertical = 8.dp)
+                    ) {
+                        Txt("保存", 12, Color.White, FontWeight.Medium)
+                    }
+                }
+            }
         }
     }
 
