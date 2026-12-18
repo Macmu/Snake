@@ -1683,25 +1683,28 @@ class MainActivity : ComponentActivity() {
     ) {
         var list by remember(titles) { mutableStateOf(titles) }
         var dragIndex by remember { mutableStateOf(-1) }
+        var dragOffset by remember { mutableStateOf(0f) }
         var dragPointerY by remember { mutableStateOf(0f) }
-        var dragGrabDy by remember { mutableStateOf(0f) }
         var viewportPx by remember { mutableStateOf(0) }
         val rowHeight = 46.dp
         val density = LocalDensity.current
         val rowPx = with(density) { rowHeight.toPx() }
         val scrollState = rememberScrollState()
 
-        fun moveDragTo(target: Int) {
+        fun swapDrag(step: Int) {
             val idx = dragIndex
-            if (idx < 0 || target == idx || target !in list.indices) return
-            list = list.toMutableList().also { it.add(target, it.removeAt(idx)) }
-            dragIndex = target
+            val j = idx + step
+            if (idx < 0 || j !in list.indices) return
+            list = list.toMutableList().also {
+                val t = it[idx]; it[idx] = it[j]; it[j] = t
+            }
+            dragIndex = j
+            dragOffset -= step * rowPx
         }
 
-        fun targetIndexFor(pointerY: Float): Int {
-            val contentY = scrollState.value + pointerY
-            val top = contentY - dragGrabDy
-            return ((top + rowPx * 0.5f) / rowPx).toInt().coerceIn(0, list.lastIndex)
+        fun applyDragOffset() {
+            while (dragOffset > rowPx * 0.55f && dragIndex < list.lastIndex) swapDrag(1)
+            while (dragOffset < -rowPx * 0.55f && dragIndex > 0) swapDrag(-1)
         }
 
         // 拖动靠近上下边缘时自动滚动列表
@@ -1713,15 +1716,20 @@ class MainActivity : ComponentActivity() {
                 withFrameNanos { }
                 val h = viewportPx
                 if (h <= 0) continue
-                val y = dragPointerY
+                val y = dragPointerY - scrollState.value
                 val delta = when {
                     y < edge -> -maxStep * ((edge - y) / edge).coerceIn(0f, 1f)
                     y > h - edge -> maxStep * ((y - (h - edge)) / edge).coerceIn(0f, 1f)
                     else -> 0f
                 }
                 if (delta != 0f) {
-                    scrollState.scrollBy(delta)
-                    moveDragTo(targetIndexFor(dragPointerY))
+                    val consumed = scrollState.scrollBy(delta)
+                    if (consumed != 0f) {
+                        // 内容随滚动移动后，手指在内容坐标系里的位置同步变化
+                        dragOffset += consumed
+                        dragPointerY += consumed
+                        applyDragOffset()
+                    }
                 }
             }
         }
@@ -1735,40 +1743,40 @@ class MainActivity : ComponentActivity() {
                         .fillMaxWidth()
                         .heightIn(max = 420.dp)
                         .onSizeChanged { viewportPx = it.height }
-                        .verticalScroll(scrollState)
+                        .verticalScroll(scrollState, enabled = dragIndex < 0)
                         .pointerInput(Unit) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { pos ->
                                     if (list.isNotEmpty()) {
-                                        val contentY = scrollState.value + pos.y
-                                        val idx = (contentY / rowPx).toInt().coerceIn(0, list.lastIndex)
+                                        // pointerInput 位于滚动内容内，pos.y 已是内容坐标
+                                        val idx = (pos.y / rowPx).toInt().coerceIn(0, list.lastIndex)
                                         dragIndex = idx
-                                        dragGrabDy = contentY - idx * rowPx
+                                        dragOffset = 0f
                                         dragPointerY = pos.y
                                     }
                                 },
-                                onDrag = { change, _ ->
+                                onDrag = { change, dragAmount ->
                                     change.consume()
                                     dragPointerY = change.position.y
-                                    if (dragIndex >= 0) moveDragTo(targetIndexFor(change.position.y))
+                                    if (dragIndex >= 0) {
+                                        dragOffset += dragAmount.y
+                                        applyDragOffset()
+                                    }
                                 },
-                                onDragEnd = { dragIndex = -1 },
-                                onDragCancel = { dragIndex = -1 }
+                                onDragEnd = { dragIndex = -1; dragOffset = 0f },
+                                onDragCancel = { dragIndex = -1; dragOffset = 0f }
                             )
                         }
                 ) {
                     list.forEachIndexed { i, title ->
                         val dragging = i == dragIndex
-                        val translation = if (dragging) {
-                            (scrollState.value + dragPointerY - dragGrabDy) - i * rowPx
-                        } else 0f
                         Box(
                             Modifier
                                 .fillMaxWidth()
                                 .height(rowHeight)
                                 .zIndex(if (dragging) 1f else 0f)
                                 .graphicsLayer {
-                                    translationY = translation
+                                    translationY = if (dragging) dragOffset else 0f
                                     scaleX = if (dragging) 1.02f else 1f
                                     scaleY = if (dragging) 1.02f else 1f
                                     shadowElevation = if (dragging) 8.dp.toPx() else 0f
