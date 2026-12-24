@@ -3360,12 +3360,20 @@ class MainActivity : ComponentActivity() {
                 if (loaded) advanceStage(4)
                 if (rc == 0 && loaded && !softReboot) withContext(Dispatchers.Main) { launchManager() }
                 if (softReboot && rc == 0 && loaded) {
-                    addLog("越狱完成，正在重启 zygote")
+                    // Must go through ksud soft-reboot, not `setprop ctl.restart zygote`:
+                    // ksud emulates a full reboot (stop -> post-fs-data remount -> start ->
+                    // services -> boot-completed), which is what Zygisk / LSPosed and other
+                    // modules need to mount and inject again after late-loading KSU.
+                    addLog("越狱完成，正在执行 ksud soft-reboot（完整重载模块）")
                     runCatching {
-                        PrivService.newProcess(
-                            arrayOf("su", "-c", "setprop ctl.restart zygote"),
+                        val script = "for p in /data/adb/ksud /data/adb/ksu/bin/ksud; do " +
+                            "[ -x \"\$p\" ] && exec \"\$p\" soft-reboot; done; " +
+                            "exec ksud soft-reboot"
+                        val sbrc = PrivService.newProcess(
+                            arrayOf("su", "-c", script),
                             shizukuEnv(), "/"
                         ).waitFor()
+                        if (sbrc != 0) addLog("ksud soft-reboot 返回 $sbrc")
                     }.onFailure { addLog("软重启失败：${it.message}") }
                 }
             } catch (t: Throwable) {
